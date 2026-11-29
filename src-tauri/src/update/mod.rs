@@ -167,6 +167,9 @@ pub fn spawn_check(app: AppHandle) {
 
 #[tauri::command]
 pub fn update_download(app: AppHandle) -> Result<UpdateView, String> {
+    if crate::config::is_dev_build() {
+        return Err(t!("warn.updateDev").into_owned());
+    }
     let (asset_url, name, size, digest) = {
         let g = state();
         if g.view.phase != Phase::Available {
@@ -210,6 +213,9 @@ pub fn update_cancel() -> UpdateView {
 
 #[tauri::command]
 pub fn update_install(app: AppHandle) -> Result<UpdateView, String> {
+    if crate::config::is_dev_build() {
+        return Err(t!("warn.updateDev").into_owned());
+    }
     let path = {
         let g = state();
         if g.view.phase != Phase::Ready {
@@ -635,6 +641,11 @@ fn now_secs() -> i64 {
 
 /// 启动后延迟检查（静默），并顺带清理过期安装包。
 pub fn spawn_startup(app: AppHandle) {
+    // 开发构建不做自动检查：避免把安装版覆盖掉，也避免开发版反复联网。
+    if crate::config::is_dev_build() {
+        dlog::dlog("update: 开发构建跳过启动检查");
+        return;
+    }
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(15));
         let p = read_persist();

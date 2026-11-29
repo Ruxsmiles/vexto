@@ -583,6 +583,8 @@
   "tray.updateAvailableVersion": "업데이트 확인(%{version} 사용 가능)",
   "tray.updateNowVersion": "지금 업데이트(%{version})",
   "warn.autostartFailed": "자동 실행 설정 실패: %{detail}",
+  "warn.autostartDev": "개발 빌드는 자동 실행을 등록하지 않습니다. 설치 버전에서 설정하세요",
+  "warn.updateDev": "개발 빌드는 업데이트를 다운로드하거나 설치하지 않습니다. 설치 버전을 사용하세요",
   "warn.configDirMissing": "폴더가 없습니다. 저장 후에도 설정은 적용됩니다: %{path}",
   "warn.multicastInvalid": "멀티캐스트 주소가 올바르지 않습니다: %{value}",
   "warn.sidecarRestartNeeded": "DNS / 인증서 확인 / RPC 포트는 다음 다운로드 엔진 시작 시 적용됩니다(다운로드를 껐다 켜면 바로 적용됩니다)",

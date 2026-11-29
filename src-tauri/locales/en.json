@@ -583,6 +583,8 @@
   "tray.updateAvailableVersion": "Check for updates (%{version} available)",
   "tray.updateNowVersion": "Update now (%{version})",
   "warn.autostartFailed": "Failed to set startup: %{detail}",
+  "warn.autostartDev": "Development builds do not register startup; use the installed build",
+  "warn.updateDev": "Development builds do not download or install updates; use the installed build",
   "warn.configDirMissing": "Folder does not exist; the setting will still apply after saving: %{path}",
   "warn.multicastInvalid": "Invalid multicast address: %{value}",
   "warn.sidecarRestartNeeded": "DNS / certificate verification / RPC port will take effect when the download engine next starts (disable and re-enable downloads to apply now)",

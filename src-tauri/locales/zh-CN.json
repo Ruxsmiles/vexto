@@ -583,6 +583,8 @@
   "tray.updateAvailableVersion": "检查更新（%{version} 可用）",
   "tray.updateNowVersion": "立即更新（%{version}）",
   "warn.autostartFailed": "开机自启没设置成功：%{detail}",
+  "warn.autostartDev": "开发构建不写入开机自启，请用安装版设置",
+  "warn.updateDev": "开发构建不下载或安装更新，请用安装版更新",
   "warn.configDirMissing": "目录不存在，保存后仍然生效：%{path}",
   "warn.multicastInvalid": "多播地址不合法：%{value}",
   "warn.sidecarRestartNeeded": "DNS / 证书校验 / RPC 端口要等下载引擎下次启动才生效（可以先停用再启用下载）",

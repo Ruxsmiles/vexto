@@ -11,6 +11,7 @@
 //!   `C:\Program Files\Vexto\Vexto.exe` 不加引号会被当成 `C:\Program` + 参数；
 //! - 只写 HKCU：不需要管理员权限，也不会影响这台机器上的其他用户。
 
+use rust_i18n::t;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{
@@ -113,6 +114,14 @@ fn open_run_key(create: bool) -> Result<HKEY, String> {
 
 /// 打开 / 关闭开机自启。返回 `Err` 表示注册表没改成功（权限、被策略锁住等）。
 pub fn apply(on: bool) -> Result<(), String> {
+    // 开发构建不碰注册表：同一个 `Vexto` 值属于安装版，开发版写一次或删一次
+    // 都会把用户的正式开机自启改坏（ADR-105）。
+    if crate::config::is_dev_build() {
+        if on {
+            return Err(t!("warn.autostartDev").into_owned());
+        }
+        return Ok(());
+    }
     if on {
         let cmd = exe_command()?;
         let key = open_run_key(true)?;
@@ -165,6 +174,10 @@ pub fn apply(on: bool) -> Result<(), String> {
 ///
 /// 失败只记日志不阻塞启动：开机自启坏掉不该让整个程序起不来。
 pub fn sync(wanted: bool) {
+    if crate::config::is_dev_build() {
+        crate::dlog::dlog("autostart: 开发构建跳过自启同步");
+        return;
+    }
     let registered = is_registered();
     if wanted == registered {
         return;

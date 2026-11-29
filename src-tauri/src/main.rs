@@ -3437,6 +3437,11 @@ fn main() {
             let cfg = config::load();
             crate::i18n::init(&cfg);
             dlog::configure(cfg.log_enabled, &cfg.log_level);
+            dlog::dlog(&format!(
+                "profile: {} · data_dir={}",
+                if config::is_dev_build() { "dev" } else { "release" },
+                config::data_dir().display()
+            ));
 
             // 开机自启自愈：配置是唯一真相，注册表只是它的投影。
             // 换过安装目录、被安全软件清掉、或用户手工删过，都在这里补齐 / 抹掉。

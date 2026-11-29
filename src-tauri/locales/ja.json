@@ -583,6 +583,8 @@
   "tray.updateAvailableVersion": "アップデートを確認（%{version} が利用可能）",
   "tray.updateNowVersion": "今すぐ更新（%{version}）",
   "warn.autostartFailed": "自動起動の設定に失敗しました：%{detail}",
+  "warn.autostartDev": "開発ビルドでは自動起動を登録しません。インストール版で設定してください",
+  "warn.updateDev": "開発ビルドは更新をダウンロード・インストールしません。インストール版を使用してください",
   "warn.configDirMissing": "フォルダーが存在しません。保存後も設定は有効です：%{path}",
   "warn.multicastInvalid": "マルチキャストアドレスが正しくありません：%{value}",
   "warn.sidecarRestartNeeded": "DNS / 証明書検証 / RPC ポートは次回ダウンロードエンジン起動時に有効になります（ダウンロードを一度無効にして再度有効にすると反映されます）",

@@ -729,6 +729,8 @@ impl Default for Config {
 
 /// 数据目录名。ADR-038：更名 Vexto 后统一为 `vexto`（更名前是 `lightbox`）。
 pub const DATA_DIR_NAME: &str = "vexto";
+/// 开发构建的数据目录名。仓库 `target/` 下的产物用它，和安装版完全分开（ADR-105）。
+pub const DEV_DATA_DIR_NAME: &str = "vexto-dev";
 /// 更名前的老目录名。只在一次性迁移时读，之后不再写入（ADR-038）。
 pub const LEGACY_DATA_DIR_NAME: &str = "lightbox";
 
@@ -738,9 +740,33 @@ fn appdata() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// `%APPDATA%\vexto`
+/// 当前进程是不是仓库里的开发构建。
+///
+/// 判定顺序：`VEXTO_APP_PROFILE` 显式覆盖 → 可执行文件在仓库 `target/` 下。
+/// 单元测试二进制也在 `target/`，所以测试态一律按安装版处理。
+pub fn is_dev_build() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    if let Ok(v) = std::env::var("VEXTO_APP_PROFILE") {
+        return v.trim().eq_ignore_ascii_case("dev");
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() else {
+        return false;
+    };
+    exe.starts_with(root.join("target"))
+}
+
+/// `%APPDATA%\vexto`；开发构建用 `%APPDATA%\vexto-dev`。
 pub fn data_dir() -> PathBuf {
-    appdata().join(DATA_DIR_NAME)
+    appdata().join(if is_dev_build() {
+        DEV_DATA_DIR_NAME
+    } else {
+        DATA_DIR_NAME
+    })
 }
 
 /// `%APPDATA%\lightbox`（更名前的目录，只读；迁移后原样保留，不删）
@@ -766,6 +792,10 @@ static MIGRATION: Once = Once::new();
 /// 旧目录原样留着当只读兜底，本函数不删任何东西。幂等：新目录已有配置就跳过。
 pub fn migrate_legacy_data() {
     MIGRATION.call_once(|| {
+        // 开发构建不继承老 `lightbox` 配置：`vexto-dev` 要从干净的默认值开始。
+        if is_dev_build() {
+            return;
+        }
         if let Err(e) = migrate_config_file(&config_path(), &legacy_data_dir().join("config.json"))
         {
             // 迁移失败不致命：load() 会回落到默认值，用户重填一次即可（与读配置失败同口径）。
@@ -1120,16 +1150,19 @@ pub fn save(cfg: &Config) -> Result<(), String> {
 mod tests {
     use super::{
         migrate_config_file, migrate_engine, migrate_openai, migrate_vendors, Config,
-        ModelProfile, VendorProfile, DATA_DIR_NAME, LEGACY_DATA_DIR_NAME, LLM_ENGINE_SUFFIX,
-        MODE_OPENAI, MODE_VENDOR_LLM, MODE_VENDOR_MT, MICROSOFT_ENGINE, VENDOR_BAIDU,
-        VENDOR_YOUDAO,
+        ModelProfile, VendorProfile, DATA_DIR_NAME, DEV_DATA_DIR_NAME, LEGACY_DATA_DIR_NAME,
+        LLM_ENGINE_SUFFIX, MODE_OPENAI, MODE_VENDOR_LLM, MODE_VENDOR_MT, MICROSOFT_ENGINE,
+        VENDOR_BAIDU, VENDOR_YOUDAO,
     };
 
     /// ADR-038：数据目录叫 `vexto`，老目录 `lightbox` 只作为迁移来源存在。
     #[test]
     fn data_dir_is_vexto_and_legacy_is_lightbox() {
         assert_eq!(DATA_DIR_NAME, "vexto");
+        assert_eq!(DEV_DATA_DIR_NAME, "vexto-dev");
+        assert_ne!(DEV_DATA_DIR_NAME, DATA_DIR_NAME);
         assert_eq!(LEGACY_DATA_DIR_NAME, "lightbox");
+        // 测试二进制不做开发构建判定，仍按安装版的 vexto 目录断言。
         assert!(super::config_path().ends_with(std::path::Path::new("vexto").join("config.json")));
         assert!(super::legacy_data_dir().ends_with("lightbox"));
     }

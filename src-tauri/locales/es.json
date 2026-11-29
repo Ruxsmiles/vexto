@@ -583,6 +583,8 @@
   "tray.updateAvailableVersion": "Buscar actualizaciones (%{version} disponible)",
   "tray.updateNowVersion": "Actualizar ahora (%{version})",
   "warn.autostartFailed": "No se pudo configurar el inicio automático: %{detail}",
+  "warn.autostartDev": "La compilación de desarrollo no registra el inicio automático; usa la versión instalada",
+  "warn.updateDev": "La compilación de desarrollo no descarga ni instala actualizaciones; usa la versión instalada",
   "warn.configDirMissing": "La carpeta no existe; el ajuste se aplicará igualmente al guardar: %{path}",
   "warn.multicastInvalid": "Dirección de multidifusión no válida: %{value}",
   "warn.sidecarRestartNeeded": "DNS / verificación de certificados / puerto RPC se aplicarán la próxima vez que se inicie el motor de descargas (desactiva y vuelve a activar las descargas para aplicarlo ahora)",
