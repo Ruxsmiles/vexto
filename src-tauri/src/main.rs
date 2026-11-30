@@ -449,6 +449,11 @@ fn clipboard_history_clear() {
 }
 
 #[tauri::command]
+fn clipboard_capture_now() -> bool {
+    clipboard::capture_now()
+}
+
+#[tauri::command]
 fn clipboard_set_paused(paused: bool) -> Value {
     clipboard::set_paused(paused);
     json!({ "paused": clipboard::paused(), "running": clipboard::running() })
@@ -3369,6 +3374,7 @@ fn main() {
             clipboard_history_list,
             clipboard_history_remove,
             clipboard_history_clear,
+            clipboard_capture_now,
             clipboard_set_paused,
             clipboard_status,
             switch_engine,

@@ -82,6 +82,20 @@ async function togglePause() {
   }
 }
 
+async function captureNow() {
+  try {
+    const ok = await invoke("clipboard_capture_now");
+    if (ok) {
+      toast.show(t("main.clipCaptured"), { kind: "success" });
+      await load();
+    } else {
+      toast.show(t("main.clipCaptureEmpty"), { kind: "error" });
+    }
+  } catch (e) {
+    toast.show(errText(e), { kind: "error" });
+  }
+}
+
 async function copyText(text) {
   try {
     await invoke("copy_text", { text });
@@ -170,6 +184,9 @@ onBeforeUnmount(() => {
       <h1>{{ $t("main.navClipboard") }}</h1>
       <div class="tools">
         <span class="tr-total">{{ $t("main.clipCount", { n: filtered.length }) }}</span>
+        <button id="clipCapture" class="btn" type="button" @click="captureNow">
+          {{ $t("main.clipCapture") }}
+        </button>
         <button
           id="clipPause"
           class="btn"

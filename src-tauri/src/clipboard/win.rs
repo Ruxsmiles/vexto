@@ -14,8 +14,9 @@ use std::time::Duration;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, GetClipboardData, IsClipboardFormatAvailable,
-    OpenClipboard, RegisterClipboardFormatW, RemoveClipboardFormatListener,
+    AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+    RemoveClipboardFormatListener,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
@@ -35,6 +36,7 @@ static PAUSED: AtomicBool = AtomicBool::new(false);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static POLL_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
 const CLASS_NAME: &str = "VextoClipboardListener";
 
@@ -65,7 +67,21 @@ pub fn start() -> Result<(), String> {
     *THREAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
 
     match rx.recv_timeout(Duration::from_secs(3)) {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(())) => {
+            // 兜底轮询：少数程序（输入法跨设备粘贴等）写剪贴板时不一定
+            // 触发 WM_CLIPBOARDUPDATE，或首次读取时还没渲染。800ms 看一次
+            // 序列号，变化了才真正读文本，开销可忽略。
+            match std::thread::Builder::new()
+                .name("vexto-clipboard-poll".into())
+                .spawn(move || poll_loop(generation))
+            {
+                Ok(h) => {
+                    *POLL_THREAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+                }
+                Err(e) => dlog::dlog(&format!("clipboard: 轮询线程启动失败：{e}")),
+            }
+            Ok(())
+        }
         Ok(Err(e)) => Err(e),
         Err(_) => Err("剪贴板监听启动超时".to_string()),
     }
@@ -76,6 +92,7 @@ pub fn stop() {
     if !RUNNING.swap(false, Ordering::SeqCst) {
         return;
     }
+    GENERATION.fetch_add(1, Ordering::SeqCst);
     let id = THREAD_ID.load(Ordering::SeqCst);
     if id != 0 {
         // 窗口刚建好时消息队列可能还没就绪；投递失败就短暂重试。
@@ -91,6 +108,24 @@ pub fn stop() {
     }
     if let Some(handle) = THREAD.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = handle.join();
+    }
+    if let Some(handle) = POLL_THREAD.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = handle.join();
+    }
+}
+
+fn poll_loop(generation: u32) {
+    let mut last = unsafe { GetClipboardSequenceNumber() };
+    while RUNNING.load(Ordering::SeqCst) && GENERATION.load(Ordering::SeqCst) == generation {
+        std::thread::sleep(Duration::from_millis(800));
+        if !RUNNING.load(Ordering::SeqCst) || GENERATION.load(Ordering::SeqCst) != generation {
+            break;
+        }
+        let seq = unsafe { GetClipboardSequenceNumber() };
+        if seq != last {
+            last = seq;
+            on_update();
+        }
     }
 }
 
@@ -187,33 +222,52 @@ fn on_update() {
     if paused() {
         return;
     }
+    if record_current() {
+        emit_changed();
+    }
+}
+
+/// 手动「读取当前剪贴板」：不受暂停影响，但仍尊重记录开关与敏感内容设置。
+pub fn capture_now() -> bool {
+    if record_current() {
+        emit_changed();
+        true
+    } else {
+        false
+    }
+}
+
+fn record_current() -> bool {
     let cfg = config::load();
     if !cfg.enable_clipboard || !cfg.clipboard_history_enabled {
-        return;
+        return false;
     }
     if cfg.clipboard_ignore_sensitive && clipboard_is_sensitive() {
-        return;
+        return false;
     }
     let Some(text) = read_text() else {
-        return;
+        return false;
     };
-    if history::record(&text, cfg.clipboard_history_size as usize) {
-        if let Some(app) = crate::app_handle() {
-            use tauri::Emitter;
-            let _ = app.emit("clipboard:changed", ());
-        }
+    history::record(&text, cfg.clipboard_history_size as usize)
+}
+
+fn emit_changed() {
+    if let Some(app) = crate::app_handle() {
+        use tauri::Emitter;
+        let _ = app.emit("clipboard:changed", ());
     }
 }
 
 fn read_text() -> Option<String> {
-    for attempt in 0..3 {
+    // 少数程序写入剪贴板后要过一会儿才渲染出文本；多等一会儿再放弃。
+    for attempt in 0..10 {
         if let Ok(mut cb) = arboard::Clipboard::new() {
             if let Ok(text) = cb.get_text() {
                 return Some(text);
             }
         }
-        if attempt < 2 {
-            std::thread::sleep(Duration::from_millis(50));
+        if attempt < 9 {
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
     None

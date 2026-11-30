@@ -47,6 +47,11 @@ pub fn set_paused(on: bool) {
     win::set_paused(on);
 }
 
+/// 手动读取当前剪贴板并记录。事件漏报或内容延迟渲染时用。
+pub fn capture_now() -> bool {
+    win::capture_now()
+}
+
 pub fn list() -> Vec<ClipEntry> {
     history::list()
 }

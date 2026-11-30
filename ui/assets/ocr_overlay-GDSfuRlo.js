@@ -1,0 +1,1 @@
+import{n as e,t}from"./app-CMCyzXD3.js";import"./theme-BMZEycxZ.js";import{t as n}from"./App-DA5RLu3R.js";import"./Icon-CWc5xg0T.js";await e({reloadOnChange:!0}),document.body.dataset.purpose=`ocr`,t(n).mount(`#app`);
