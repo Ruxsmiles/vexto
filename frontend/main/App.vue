@@ -7,6 +7,7 @@ import DownloadList from "./DownloadList.vue";
 import TransferView from "./TransferView.vue";
 import TranslateView from "./TranslateView.vue";
 import ScreenshotView from "./ScreenshotView.vue";
+import ClipboardView from "./ClipboardView.vue";
 import TransferProgress from "./TransferProgress.vue";
 import IncomingConfirm from "./IncomingConfirm.vue";
 import { useToast } from "../composables/useToast.js";
@@ -187,6 +188,7 @@ onBeforeUnmount(() => {
         <TransferView v-show="view === 'transfer'" :sub="sub" @update:sub="setSub" />
         <TranslateView v-show="view === 'translate'" />
         <ScreenshotView v-show="view === 'screenshot'" />
+        <ClipboardView v-show="view === 'clipboard'" />
       </template>
     </div>
 

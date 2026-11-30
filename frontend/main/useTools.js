@@ -8,6 +8,7 @@ export const MAIN_TOOLS = [
   { id: "screenshot", icon: "camera", labelKey: "main.navScreenshot" },
   { id: "download", icon: "download", labelKey: "main.navDownload" },
   { id: "transfer", icon: "transfer", labelKey: "main.navTransfer" },
+  { id: "clipboard", icon: "clipboard", labelKey: "main.navClipboard" },
 ];
 
 /* 工具启用状态：list_tools 只用来取 enabled。

@@ -597,5 +597,19 @@
   "window.preview": "Screenshot preview",
   "window.screenshot": "Vexto Screenshot",
   "window.scroll": "Scrolling screenshot",
-  "window.settings": "Vexto Settings"
+  "window.settings": "Vexto Settings",
+  "schema.tool.clipboard.name": "Clipboard",
+  "schema.tool.clipboard.desc": "Records local clipboard text for review and translation",
+  "schema.section.clipboard.general.name": "General",
+  "schema.field.clipboard.clipboard_history_enabled.label": "Record clipboard history",
+  "schema.field.clipboard.clipboard_history_enabled.help": "When off, no new entries are added; existing entries are kept",
+  "schema.field.clipboard.clipboard_history_size.label": "Keep entries",
+  "schema.field.clipboard.clipboard_history_size.unit": "items",
+  "schema.field.clipboard.clipboard_ignore_sensitive.label": "Ignore sensitive content",
+  "schema.field.clipboard.clipboard_ignore_sensitive.help": "Content marked as not recordable by password managers is skipped",
+  "status.line.clipboardOff": "Disabled",
+  "status.line.clipboardRecordingOff": "Not recording",
+  "status.line.clipboardPaused": "Recording paused",
+  "status.line.clipboardStopped": "Enabled · listener not running",
+  "status.line.clipboardRunning": "Listening · %{n} entries recorded"
 }

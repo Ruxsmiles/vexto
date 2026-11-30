@@ -193,6 +193,10 @@ pub struct Config {
     pub enable_download: bool,
     #[serde(default)]
     pub enable_transfer: bool,
+    /// 本机剪贴板历史（ADR-106）。新工具默认启用：只读本机剪贴板，
+    /// 不监听任何端口；历史记录本身可以在设置里关掉。
+    #[serde(default = "d_true")]
+    pub enable_clipboard: bool,
     #[serde(default)]
     pub enable_ocr: bool,
     /// OCR 引擎：`paddle`（PaddleOCR，默认）/ `windows`（系统自带）
@@ -312,6 +316,17 @@ pub struct Config {
     /// 网络接口白名单（逗号分隔的 IP 前缀；空 = 所有网卡）。
     #[serde(default)]
     pub transfer_interface_whitelist: String,
+
+    // ---- 本机剪贴板历史（ADR-106）----
+    /// 是否记录剪贴板文本。关闭后不再新增，已有记录保留。
+    #[serde(default = "d_true")]
+    pub clipboard_history_enabled: bool,
+    /// 保留条数（10–1000），超出按最旧删除；文件总量另有 2 MiB 上限。
+    #[serde(default = "d_clipboard_history_size")]
+    pub clipboard_history_size: u32,
+    /// 尊重密码管理器的剪贴板排除标记（默认开）。
+    #[serde(default = "d_true")]
+    pub clipboard_ignore_sensitive: bool,
 
     // ---- 下载（S3a）----
     /// 全局限速，单位 KB/s，0 = 不限。作为 aria2 的启动参数读取，
@@ -568,6 +583,9 @@ fn d_transfer_device_model() -> String {
 fn d_transfer_peer_timeout() -> u64 {
     600
 }
+fn d_clipboard_history_size() -> u32 {
+    300
+}
 /// aria2 自己的默认值就是 5，跟它保持一致，别给用户一个"升级后突然变快"的惊喜。
 fn d_max_concurrent() -> u32 {
     5
@@ -652,6 +670,10 @@ impl Default for Config {
             enable_translate: true,
             enable_download: true,
             enable_transfer: true,
+            enable_clipboard: true,
+            clipboard_history_enabled: true,
+            clipboard_history_size: d_clipboard_history_size(),
+            clipboard_ignore_sensitive: true,
             enable_ocr: false,
             ocr_engine: d_ocr_engine(),
             enable_screenshot: true,

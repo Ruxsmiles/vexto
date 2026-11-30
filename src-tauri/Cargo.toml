@@ -94,6 +94,10 @@ windows = { version = "0.62", features = [
     "Win32_System_DataExchange",
     "Win32_System_Threading",
     "Win32_System_ProcessStatus",
+    # AddClipboardFormatListener 的 message-only 窗口：GetModuleHandleW 与
+    # GlobalLock/GlobalUnlock（读密码管理器的「不要记录」标记）。
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     # GetLocalTime：截图文件名用本地时间（S7），不引 chrono。
     "Win32_System_SystemInformation",
     # PrintWindow(PW_RENDERFULLCONTENT)：活动窗口截图（S7）。windows 0.62 把

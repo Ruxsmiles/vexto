@@ -3,7 +3,7 @@
 //! 加一个新工具就两件事：①在 `src/tools/` 下实现 `Tool` ②在这个文件里加一行。
 //! 托盘、设置页左侧列表、模块开关、状态摘要全部从这里读，前端零改动（ADR-015）。
 
-use super::{about::About, download::Download, general::General, screenshot::Screenshot, transfer::Transfer, Tool};
+use super::{about::About, clipboard::Clipboard, download::Download, general::General, screenshot::Screenshot, transfer::Transfer, Tool};
 use super::translate_tool::Translate;
 
 /// 所有工具，按设置页左侧列表的顺序返回。
@@ -16,6 +16,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(Screenshot),
         Box::new(Download),
         Box::new(Transfer),
+        Box::new(Clipboard),
         Box::new(About),
     ]
 }

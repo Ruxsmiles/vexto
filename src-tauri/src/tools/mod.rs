@@ -13,6 +13,7 @@
 //!    新增的 `show_if` 是可选的联动条件（架构文档 §2.3.3 说「这是唯一需要的联动能力」）。
 
 pub mod about;
+pub mod clipboard;
 pub mod download;
 pub mod general;
 pub mod registry;

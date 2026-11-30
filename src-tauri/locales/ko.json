@@ -597,5 +597,19 @@
   "window.preview": "스크린샷 미리보기",
   "window.screenshot": "Vexto 스크린샷",
   "window.scroll": "스크롤 스크린샷",
-  "window.settings": "Vexto 설정"
+  "window.settings": "Vexto 설정",
+  "schema.tool.clipboard.name": "클립보드",
+  "schema.tool.clipboard.desc": "이 PC의 클립보드 텍스트를 기록하고 보고 번역합니다",
+  "schema.section.clipboard.general.name": "일반",
+  "schema.field.clipboard.clipboard_history_enabled.label": "클립보드 기록",
+  "schema.field.clipboard.clipboard_history_enabled.help": "끄면 새 기록이 추가되지 않으며 기존 기록은 유지됩니다",
+  "schema.field.clipboard.clipboard_history_size.label": "보관 개수",
+  "schema.field.clipboard.clipboard_history_size.unit": "개",
+  "schema.field.clipboard.clipboard_ignore_sensitive.label": "민감한 내용 무시",
+  "schema.field.clipboard.clipboard_ignore_sensitive.help": "암호 관리자가 \"기록 안 함\"으로 표시한 내용은 기록하지 않습니다",
+  "status.line.clipboardOff": "비활성화됨",
+  "status.line.clipboardRecordingOff": "기록 안 함",
+  "status.line.clipboardPaused": "일시 중지됨",
+  "status.line.clipboardStopped": "활성화됨 · 수신기 중지됨",
+  "status.line.clipboardRunning": "모니터링 중 · %{n}개 기록됨"
 }

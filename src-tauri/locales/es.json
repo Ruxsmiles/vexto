@@ -597,5 +597,19 @@
   "window.preview": "Vista previa de captura",
   "window.screenshot": "Captura de Vexto",
   "window.scroll": "Captura con desplazamiento",
-  "window.settings": "Ajustes de Vexto"
+  "window.settings": "Ajustes de Vexto",
+  "schema.tool.clipboard.name": "Portapapeles",
+  "schema.tool.clipboard.desc": "Registra el texto del portapapeles local para verlo y traducirlo",
+  "schema.section.clipboard.general.name": "General",
+  "schema.field.clipboard.clipboard_history_enabled.label": "Registrar historial del portapapeles",
+  "schema.field.clipboard.clipboard_history_enabled.help": "Al desactivarlo no se añaden entradas nuevas; las existentes se conservan",
+  "schema.field.clipboard.clipboard_history_size.label": "Entradas a conservar",
+  "schema.field.clipboard.clipboard_history_size.unit": "elementos",
+  "schema.field.clipboard.clipboard_ignore_sensitive.label": "Ignorar contenido sensible",
+  "schema.field.clipboard.clipboard_ignore_sensitive.help": "El contenido marcado como no registrable por los gestores de contraseñas se omite",
+  "status.line.clipboardOff": "Desactivado",
+  "status.line.clipboardRecordingOff": "Sin registrar",
+  "status.line.clipboardPaused": "Registro en pausa",
+  "status.line.clipboardStopped": "Activado · escucha no iniciada",
+  "status.line.clipboardRunning": "Escuchando · %{n} entradas registradas"
 }

@@ -597,5 +597,19 @@
   "window.preview": "スクリーンショットプレビュー",
   "window.screenshot": "Vexto スクリーンショット",
   "window.scroll": "スクロールスクリーンショット",
-  "window.settings": "Vexto 設定"
+  "window.settings": "Vexto 設定",
+  "schema.tool.clipboard.name": "クリップボード",
+  "schema.tool.clipboard.desc": "本機のクリップボードのテキストを記録し、閲覧・翻訳できます",
+  "schema.section.clipboard.general.name": "一般",
+  "schema.field.clipboard.clipboard_history_enabled.label": "クリップボード履歴を記録",
+  "schema.field.clipboard.clipboard_history_enabled.help": "オフにすると新しい記録は追加されません。既存の記録は残ります",
+  "schema.field.clipboard.clipboard_history_size.label": "保持件数",
+  "schema.field.clipboard.clipboard_history_size.unit": "件",
+  "schema.field.clipboard.clipboard_ignore_sensitive.label": "機密コンテンツを無視",
+  "schema.field.clipboard.clipboard_ignore_sensitive.help": "パスワードマネージャーが「記録しない」と指定した内容は履歴に入りません",
+  "status.line.clipboardOff": "無効",
+  "status.line.clipboardRecordingOff": "記録していません",
+  "status.line.clipboardPaused": "一時停止中",
+  "status.line.clipboardStopped": "有効 · リスナー停止中",
+  "status.line.clipboardRunning": "監視中 · %{n} 件記録済み"
 }

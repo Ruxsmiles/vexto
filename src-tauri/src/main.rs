@@ -17,6 +17,7 @@ rust_i18n::i18n!("locales", fallback = ["en", "zh-CN"]);
 
 mod autostart;
 mod capture;
+mod clipboard;
 mod config;
 mod dlog;
 mod download;
@@ -428,6 +429,34 @@ fn translate_history_remove(id: String) -> bool {
 #[tauri::command]
 fn translate_history_clear() {
     translate::history::clear();
+}
+
+// ---------- 本机剪贴板历史（ADR-106） ----------
+
+#[tauri::command]
+fn clipboard_history_list() -> Vec<clipboard::ClipEntry> {
+    clipboard::list()
+}
+
+#[tauri::command]
+fn clipboard_history_remove(id: String) -> bool {
+    clipboard::remove(&id)
+}
+
+#[tauri::command]
+fn clipboard_history_clear() {
+    clipboard::clear();
+}
+
+#[tauri::command]
+fn clipboard_set_paused(paused: bool) -> Value {
+    clipboard::set_paused(paused);
+    json!({ "paused": clipboard::paused(), "running": clipboard::running() })
+}
+
+#[tauri::command]
+fn clipboard_status() -> Value {
+    json!({ "paused": clipboard::paused(), "running": clipboard::running() })
 }
 
 // 就绪判断统一放在 `translate::engine_ready()`：它先按 `active_engine` 找到实例，
@@ -1902,6 +1931,18 @@ fn save_tool_config(
         }
     }
 
+    // 13) 剪贴板历史开关：记录关闭要停监听，重新打开要起监听；
+    //     条数上限改小时立刻裁剪文件。
+    if ["enable_clipboard", "clipboard_history_enabled"]
+        .iter()
+        .any(|k| patch.contains_key(*k))
+    {
+        clipboard::sync();
+    }
+    if patch.contains_key("clipboard_history_size") {
+        clipboard::trim(cfg.clipboard_history_size as usize);
+    }
+
     SaveOut {
         ok: true,
         message: t!("status.saved").into_owned(),
@@ -1924,7 +1965,7 @@ fn set_tool_enabled(tool_id: String, enabled: bool, app: AppHandle) -> SaveOut {
         }
     };
     if !enabled {
-        // 四个功能工具至少留一个：全停用后工具箱没有任何可用入口。
+        // 功能工具至少留一个：全停用后工具箱没有任何可用入口。
         // 必须在 set_enabled 之前判断——它会直接落盘。
         let remaining = tools::registry::all()
             .iter()
@@ -3325,6 +3366,11 @@ fn main() {
             translate_history_list,
             translate_history_remove,
             translate_history_clear,
+            clipboard_history_list,
+            clipboard_history_remove,
+            clipboard_history_clear,
+            clipboard_set_paused,
+            clipboard_status,
             switch_engine,
             set_pinned,
             start_dragging,
@@ -3520,6 +3566,14 @@ fn main() {
                 }
             }
 
+            // 本机剪贴板历史：只监听剪贴板，不占端口。失败只记日志。
+            if cfg.enable_clipboard && cfg.clipboard_history_enabled {
+                match clipboard::start() {
+                    Ok(()) => dlog::dlog("setup: 剪贴板监听已启动"),
+                    Err(e) => dlog::dlog(&format!("setup: 剪贴板监听启动失败：{e}")),
+                }
+            }
+
             // 传输事件出口：一律转发给前端（transfer:event）；
             // 收到传输请求时打开互传窗口，确认对话框由前端渲染成
             // 带遮罩的子对话框（会话 80，用户要求）。
@@ -3577,6 +3631,7 @@ fn main() {
                     if let Err(e) = transfer::backend().stop() {
                         dlog::dlog(&format!("exit: 关闭传输服务失败：{e}"));
                     }
+                    clipboard::stop();
                     // 「退出时清空已完成记录」：只清终态，出错的任务留着
                     // （用户可能正想排查它为什么失败）。
                     if config::load().clear_finished_on_exit {
