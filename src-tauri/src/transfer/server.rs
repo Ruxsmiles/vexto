@@ -788,6 +788,7 @@ fn map_peer(p: &DiscoveredPeer) -> Peer {
         device_type: device_type_str(p.device_type).to_string(),
         version: p.version.clone(),
         protocol: p.protocol.as_str().to_string(),
+        source: "localsend".to_string(),
     }
 }
 

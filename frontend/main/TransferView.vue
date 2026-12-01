@@ -186,6 +186,9 @@ function subText(item) {
         </section>
 
         <div class="section-title">{{ $t("main.nearby") }}</div>
+        <div class="section-hint" v-if="transfer.hwEnabled.value">
+          {{ $t("main.hwSendHint") }}
+        </div>
         <div id="peerList" class="device-list">
           <div
             v-for="peer in transfer.peers.value"
@@ -200,9 +203,22 @@ function subText(item) {
           >
             <span class="device-avatar"><Icon :name="transfer.deviceIcon(peer.device_type)" :size="20" /></span>
             <div class="device-meta">
-              <div class="device-name">{{ peer.alias || $t("main.unknownDevice") }}</div>
+              <div class="device-name">
+                {{ peer.alias || $t("main.unknownDevice") }}
+                <span v-if="peer.source === 'huawei'" class="proto-badge">
+                  {{ $t("main.protoHuawei") }}
+                </span>
+              </div>
               <div class="device-sub">
-                {{ [peer.ip + ':' + peer.port, peer.device_model, peer.protocol].filter(Boolean).join(' · ') }}
+                {{
+                  [
+                    peer.ip + (peer.port ? ":" + peer.port : ""),
+                    peer.device_model,
+                    peer.source === "huawei" ? $t("main.devicePhone") : peer.protocol,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                }}
               </div>
             </div>
             <span class="device-go"><Icon name="upload" :size="16" /></span>

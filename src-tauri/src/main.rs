@@ -3090,7 +3090,7 @@ fn window_action(window: tauri::WebviewWindow, action: String) -> Result<(), Str
 /// 正式列表 UI 在 S4b，这里先把数据面放出来（设置页状态行也读同一份快照）。
 #[tauri::command]
 fn transfer_peers() -> Vec<transfer::Peer> {
-    transfer::backend().peers()
+    transfer::hub::peers()
 }
 
 /// 待确认的传入请求（最旧在前）。确认窗与互传视图都从这里拉。
@@ -3180,11 +3180,20 @@ fn transfer_respond(session_id: String, accept: bool) -> Result<(), TransferErro
 
 /// 发送文件给一台设备。`target` = 设备指纹或 `ip:port`；异步跑，进度走事件。
 #[tauri::command]
-fn transfer_send(target: String, paths: Vec<String>, pin: Option<String>) -> Result<String, String> {
+fn transfer_send(
+    target: String,
+    paths: Vec<String>,
+    pin: Option<String>,
+    source: Option<String>,
+) -> Result<String, String> {
     let files: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
-    transfer::backend()
-        .send(&target, &files, pin)
-        .map(|h| h.session_id)
+    transfer::hub::send(
+        source.as_deref().unwrap_or("localsend"),
+        &target,
+        &files,
+        pin,
+    )
+    .map(|h| h.session_id)
 }
 
 /// 取消一次发送（接收侧取消是对方在自己界面上点）。
@@ -3289,6 +3298,12 @@ fn transfer_restart() -> Result<SimpleOut, String> {
 #[tauri::command]
 fn transfer_huawei_devices() -> Vec<transfer::huawei::HuaweiDevice> {
     transfer::huawei::state::devices()
+}
+
+/// 主动探测局域网内的华为设备（发送页刷新/定时器）。
+#[tauri::command]
+fn transfer_huawei_probe(timeout_ms: Option<u64>) -> Vec<transfer::huawei::HuaweiDevice> {
+    transfer::hub::probe_huawei(timeout_ms)
 }
 
 /// 各接收协议的运行状态（互传页与设置页状态行共用）。
@@ -3475,6 +3490,7 @@ fn main() {
             transfer_local_info,
             transfer_restart,
             transfer_huawei_devices,
+            transfer_huawei_probe,
             transfer_protocol_states,
             transfer_open_dir,
             open_path,

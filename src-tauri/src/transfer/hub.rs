@@ -1,8 +1,10 @@
 //! 接收协议门面：IP C 命令与设置页只跟 `hub` 打交道，
 //! LocalSend 与华为分享各自启停、各自报状态。
 
+use std::path::PathBuf;
+
 use crate::config;
-use crate::transfer::backend::{ActiveTransfer, IncomingRequest, RespondError};
+use crate::transfer::backend::{ActiveTransfer, IncomingRequest, Peer, RespondError, TransferHandle};
 use crate::transfer::receive::{ProtocolState, ReceiveProtocol};
 use crate::transfer::{huawei, server, HUAWEI_SESSION_PREFIX};
 
@@ -75,10 +77,88 @@ pub fn states() -> Vec<ProtocolState> {
         .collect()
 }
 
+/// 发送页的设备列表：LocalSend 快照 + 华为分享设备。
+pub fn peers() -> Vec<Peer> {
+    let mut out = crate::transfer::backend::TransferBackend::peers(&server::BACKEND);
+    for device in huawei::state::devices() {
+        out.push(Peer {
+            fingerprint: format!("hw:{}", device.id),
+            alias: if device.name.trim().is_empty() {
+                device.ip.clone()
+            } else {
+                device.name.clone()
+            },
+            ip: device.ip.clone(),
+            port: device.port,
+            device_model: device.model.clone(),
+            device_type: "mobile".to_string(),
+            version: String::new(),
+            protocol: String::new(),
+            source: "huawei".to_string(),
+        });
+    }
+    out
+}
+
+/// 主动探测华为设备；返回探测后的快照。
+pub fn probe_huawei(timeout_ms: Option<u64>) -> Vec<huawei::HuaweiDevice> {
+    huawei::discovery::probe_devices(timeout_ms)
+}
+
+/// 发送入口：按来源协议分发。华为发送在后续阶段接入。
+pub fn send(
+    source: &str,
+    target: &str,
+    files: &[PathBuf],
+    pin: Option<String>,
+) -> Result<TransferHandle, String> {
+    match source {
+        "huawei" => Err("华为分享发送将在下一阶段启用".to_string()),
+        "" | "localsend" => crate::transfer::backend::TransferBackend::send(
+            &server::BACKEND,
+            target,
+            files,
+            pin,
+        ),
+        other => Err(format!("未知的传输协议：{other}")),
+    }
+}
+
 fn protocol_for(session_id: &str) -> &'static dyn ReceiveProtocol {
     if session_id.starts_with(HUAWEI_SESSION_PREFIX) {
         &huawei::BACKEND
     } else {
         &server::BACKEND
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peers_merge_huawei_devices_with_source() {
+        let id = format!("hub-{}", std::process::id());
+        huawei::state::note_device(
+            id.clone(),
+            "Mate 80".into(),
+            "192.168.1.77".into(),
+            "Mate 80".into(),
+            40000,
+        );
+        let listed = peers();
+        let peer = listed
+            .into_iter()
+            .find(|peer| peer.fingerprint == format!("hw:{id}"))
+            .expect("华为设备应出现在合并列表里");
+        assert_eq!(peer.source, "huawei");
+        assert_eq!(peer.device_type, "mobile");
+        assert_eq!(peer.port, 40000);
+        assert!(peer.protocol.is_empty());
+    }
+
+    #[test]
+    fn huawei_send_is_not_wired_in_s1() {
+        assert!(send("huawei", "hw:any", &[], None).is_err());
     }
 }

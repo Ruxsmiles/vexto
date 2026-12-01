@@ -1,1 +1,0 @@
-import{n as e,t}from"./app-STjWOIiz.js";import"./theme-BMZEycxZ.js";import"./annot_editor-KD2oQnJI.js";import{t as n}from"./App-B-Fj0I_D.js";import"./Icon-Ct_83IQ5.js";await e({reloadOnChange:!0}),document.body.dataset.purpose=`shot`,t(n).mount(`#app`);

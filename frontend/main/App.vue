@@ -33,7 +33,9 @@ function ensureVisible() {
     return;
   }
   if (!view.value || !tools.isVisible(view.value)) {
-    view.value = tools.visible.value[0].id;
+    const first = tools.visible.value[0].id;
+    view.value = first;
+    if (first === "transfer") transfer.onSub(sub.value);
   }
 }
 

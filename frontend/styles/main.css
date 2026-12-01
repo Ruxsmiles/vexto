@@ -668,6 +668,26 @@
   color: var(--text-muted);
 }
 
+.proto-badge {
+  display: inline-block;
+  margin-left: var(--sp-2);
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 18px;
+  vertical-align: 1px;
+}
+
+.section-hint {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--text-muted);
+}
+
 
 /* 待确认请求 */
 .tf-req {

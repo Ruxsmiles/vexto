@@ -105,8 +105,10 @@ pub struct Peer {
     pub device_type: String,
     /// 对方协议版本串（如 "2.2"）。
     pub version: String,
-    /// `http` / `https`。
+    /// `http` / `https`（LocalSend 传输层）；华为设备为空。
     pub protocol: String,
+    /// 设备来源协议：`localsend` / `huawei`。
+    pub source: String,
 }
 
 /// 一条待确认请求里的文件（名字已过 `sanitize`）。

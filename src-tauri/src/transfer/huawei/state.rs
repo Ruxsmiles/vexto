@@ -25,7 +25,8 @@ pub const TCP_PORT_END: u16 = 38819;
 pub const DEVICE_TTL_MS: u64 = 10_000;
 const MAX_DEVICES: usize = 16;
 
-/// 最近联系过的华为分享设备（只做接收，列表仅用于展示）。
+/// 最近联系过的华为分享设备。`port` 来自发现 JSON 的 `serviceData`；
+/// 为 0 表示还没拿到控制端口，发送前需要再探测一次。
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct HuaweiDevice {
     pub id: String,
@@ -33,6 +34,10 @@ pub struct HuaweiDevice {
     pub ip: String,
     pub last_seen_ms: u64,
     pub model: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub sendable: bool,
 }
 
 /// 一条待确认的华为分享请求。`decision` 发给控制线程：true = 接受。
@@ -51,6 +56,7 @@ struct Globals {
     stop: Mutex<Option<Arc<AtomicBool>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
     identity: Mutex<Option<Arc<identity::HwIdentity>>>,
+    probe: Mutex<Option<discovery::DiscoveryCtx>>,
 }
 
 static GLOBALS: OnceLock<Globals> = OnceLock::new();
@@ -68,6 +74,7 @@ fn globals() -> &'static Globals {
         stop: Mutex::new(None),
         threads: Mutex::new(Vec::new()),
         identity: Mutex::new(None),
+        probe: Mutex::new(None),
     })
 }
 
@@ -81,6 +88,15 @@ pub fn state() -> ServiceState {
 
 pub fn devices() -> Vec<HuaweiDevice> {
     lock(&globals().devices).clone()
+}
+
+/// 主动探测需要的本机广告上下文；服务未启动时为 `None`。
+pub fn probe_context() -> Option<discovery::DiscoveryCtx> {
+    lock(&globals().probe).clone()
+}
+
+pub fn identity() -> Option<Arc<identity::HwIdentity>> {
+    lock(&globals().identity).clone()
 }
 
 pub fn active_transfers() -> Vec<ActiveTransfer> {
@@ -272,6 +288,7 @@ pub fn start_service(cfg: &config::Config) -> Result<(), String> {
     });
 
     let udp_running = running.clone();
+    *lock(&globals().probe) = Some(ctx.clone());
     let udp_thread = thread::Builder::new()
         .name("vexto-huawei-udp".to_string())
         .spawn(move || discovery::run_udp(udp, ctx, udp_running))
@@ -311,6 +328,7 @@ pub fn stop_service() -> Result<(), String> {
         let _ = thread.join();
     }
     *lock(&globals().identity) = None;
+    *lock(&globals().probe) = None;
     lock(&globals().devices).clear();
     lock(&globals().active).clear();
     lock(&globals().pending).clear();
@@ -402,7 +420,7 @@ fn resolve_alias(cfg: &config::Config) -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Vexto".to_string())
 }
 
-pub fn note_device(id: String, name: String, ip: String, model: String) {
+pub fn note_device(id: String, name: String, ip: String, model: String, port: u16) {
     if id.is_empty() {
         return;
     }
@@ -418,6 +436,11 @@ pub fn note_device(id: String, name: String, ip: String, model: String) {
         device.name = name;
         device.ip = ip.clone();
         device.model = model;
+        if port > 0 && device.port != port {
+            device.port = port;
+            changed = true;
+        }
+        device.sendable = device.port > 0;
         device.last_seen_ms = now;
     } else {
         list.push(HuaweiDevice {
@@ -426,6 +449,8 @@ pub fn note_device(id: String, name: String, ip: String, model: String) {
             ip: ip.clone(),
             last_seen_ms: now,
             model,
+            port,
+            sendable: port > 0,
         });
         list.sort_by_key(|device| std::cmp::Reverse(device.last_seen_ms));
         is_new = true;
@@ -489,7 +514,13 @@ mod tests {
     #[test]
     fn device_snapshot_expires() {
         let id = format!("test-{}", std::process::id());
-        note_device(id.clone(), "phone".into(), "192.168.1.2".into(), String::new());
+        note_device(
+            id.clone(),
+            "phone".into(),
+            "192.168.1.2".into(),
+            String::new(),
+            0,
+        );
         assert!(devices().iter().any(|d| d.id == id));
 
         // 手工把时间拨到过期之外，再触发清理。
@@ -501,6 +532,32 @@ mod tests {
         }
         expire_devices();
         assert!(!devices().iter().any(|d| d.id == id));
+    }
+
+    #[test]
+    fn device_port_is_not_overwritten_by_zero() {
+        let id = format!("port-{}", std::process::id());
+        note_device(
+            id.clone(),
+            "phone".into(),
+            "192.168.1.3".into(),
+            String::new(),
+            33651,
+        );
+        let device = devices().into_iter().find(|d| d.id == id).unwrap();
+        assert_eq!(device.port, 33651);
+        assert!(device.sendable);
+
+        note_device(
+            id.clone(),
+            "phone".into(),
+            "192.168.1.3".into(),
+            String::new(),
+            0,
+        );
+        let device = devices().into_iter().find(|d| d.id == id).unwrap();
+        assert_eq!(device.port, 33651);
+        assert!(device.sendable);
     }
 
     #[test]

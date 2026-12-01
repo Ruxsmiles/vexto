@@ -75,6 +75,8 @@ export function useTransfer({ toast, setView, setSub }) {
 
   let unlisten = [];
   let hsArmTimer = null;
+  let hwProbeTimer = null;
+  let hwProbing = false;
 
   function notice(msg, danger) {
     if (msg) toast.show(msg, { kind: danger ? "error" : "info" });
@@ -88,6 +90,31 @@ export function useTransfer({ toast, setView, setSub }) {
     } catch (e) {
       notice(t("main.peersFailed", { message: errText(e) }), true);
     }
+  }
+
+  async function probeHuawei(silent) {
+    if (hwProbing) return;
+    hwProbing = true;
+    try {
+      await invoke("transfer_huawei_probe", { timeoutMs: 1500 });
+      await refreshPeers();
+    } catch (e) {
+      if (!silent) notice(t("main.refreshFailed", { message: errText(e) }), true);
+    } finally {
+      hwProbing = false;
+    }
+  }
+
+  function stopHwProbe() {
+    if (hwProbeTimer) {
+      clearInterval(hwProbeTimer);
+      hwProbeTimer = null;
+    }
+  }
+
+  function startHwProbe() {
+    stopHwProbe();
+    hwProbeTimer = setInterval(() => probeHuawei(true), 5000);
   }
 
   async function refreshLocalInfo() {
@@ -239,11 +266,26 @@ export function useTransfer({ toast, setView, setSub }) {
       notice(t("main.pickFirst"));
       return;
     }
+    const source = peer.source === "huawei" ? "huawei" : "localsend";
+    if (source === "huawei") {
+      if (!peer.port) {
+        notice(t("main.hwNotReady"), true);
+        return;
+      }
+      // S1：发现与列表先落地，真实发送在下一阶段接入。
+      notice(t("main.hwSendSoon"), true);
+      return;
+    }
     clearPick();
     const target = peer.fingerprint || peer.ip + ":" + peer.port;
     try {
       notice(t("main.sendingFiles", { n: paths.length }));
-      await invoke("transfer_send", { target, paths, pin: peer.pin || undefined });
+      await invoke("transfer_send", {
+        target,
+        paths,
+        pin: peer.pin || undefined,
+        source,
+      });
     } catch (e) {
       notice(t("main.sendFailed", { message: errText(e) }), true);
     }
@@ -253,7 +295,7 @@ export function useTransfer({ toast, setView, setSub }) {
     try {
       await invoke("transfer_refresh");
       notice(t("main.refreshingPeers"));
-      await refreshPeers();
+      await probeHuawei(true);
     } catch (e) {
       notice(t("main.refreshFailed", { message: errText(e) }), true);
     }
@@ -409,6 +451,8 @@ export function useTransfer({ toast, setView, setSub }) {
       s = {
         session_id: sid,
         direction: view.direction,
+        protocol:
+          view.protocol || (String(sid).startsWith("hw") ? "huawei" : "localsend"),
         peer: "",
         status: view.status,
         message: view.message || null,
@@ -682,13 +726,17 @@ export function useTransfer({ toast, setView, setSub }) {
 
   async function onSub(sub) {
     if (sub === "receive") {
+      stopHwProbe();
       await refreshPending();
       await refreshLocalInfo();
       await refreshHuawei();
     } else if (sub === "history") {
+      stopHwProbe();
       await hsLoad(1);
     } else if (sub === "send") {
       await refreshPeers();
+      await probeHuawei(true);
+      startHwProbe();
     }
   }
 
@@ -708,7 +756,8 @@ export function useTransfer({ toast, setView, setSub }) {
         await listen("transfer:event", (ev) => {
           const e = ev.payload || {};
           if (e.type === "peers") {
-            peers.value = e.peers || [];
+            // 事件只带 LocalSend 快照；重拉合并列表，避免华为设备被覆盖掉。
+            refreshPeers();
           } else if (e.type === "incoming") {
             // 收到请求：切到互传页，确认框是它上面的遮罩子对话框（会话 80）
             setView("transfer");
@@ -717,6 +766,7 @@ export function useTransfer({ toast, setView, setSub }) {
             tpOnProgress(e.view);
           } else if (e.type === "huawei_devices") {
             hwDevices.value = e.devices || [];
+            refreshPeers();
           } else if (e.type === "notice") {
             notice(e.message, false);
           }
@@ -749,6 +799,7 @@ export function useTransfer({ toast, setView, setSub }) {
   }
 
   function dispose() {
+    stopHwProbe();
     for (const fn of unlisten) if (typeof fn === "function") fn();
     unlisten = [];
     if (cfTimer) {

@@ -8,7 +8,7 @@
 //! 4. 手机 → 本机：空 ACK。
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use super::{coap, state};
 /// 回复同一台手机的最小间隔。
 const REPLY_THROTTLE: Duration = Duration::from_secs(2);
 
+#[derive(Clone)]
 pub struct DiscoveryCtx {
     pub alias: String,
     pub tcp_port: u16,
@@ -32,7 +33,11 @@ struct PhoneProbe {
     name: String,
     ip: String,
     model: String,
+    port: u16,
 }
+
+/// 同一时间只跑一轮主动探测，避免发送页定时器与手动刷新叠加。
+static PROBING: AtomicBool = AtomicBool::new(false);
 
 pub fn run_udp(socket: UdpSocket, ctx: DiscoveryCtx, running: Arc<AtomicBool>) {
     let mut buf = vec![0u8; 4096];
@@ -105,7 +110,7 @@ fn handle_datagram(
         return replies;
     };
 
-    state::note_device(probe.id, probe.name, probe.ip, probe.model);
+    state::note_device(probe.id, probe.name, probe.ip, probe.model, probe.port);
 
     let now = Instant::now();
     let due = last_reply
@@ -133,9 +138,141 @@ fn handle_datagram(
     replies
 }
 
-fn parse_probe(payload: &[u8], peer: SocketAddr) -> Option<PhoneProbe> {
-    let value: Value = serde_json::from_slice(payload).ok()?;
+/// 主动探测：发送页刷新/定时器调用。默认 1.5 s，夹在 0.5–3 s。
+pub fn probe_devices(timeout_ms: Option<u64>) -> Vec<state::HuaweiDevice> {
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(1500).clamp(500, 3000));
+    if PROBING.swap(true, Ordering::SeqCst) {
+        return state::devices();
+    }
+    let Some(ctx) = state::probe_context() else {
+        PROBING.store(false, Ordering::SeqCst);
+        return state::devices();
+    };
+    let mut targets: Vec<IpAddr> = state::devices()
+        .iter()
+        .filter_map(|device| device.ip.parse::<IpAddr>().ok())
+        .collect();
+    targets.sort();
+    targets.dedup();
+    targets.push(IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)));
+    targets.push(IpAddr::V4(Ipv4Addr::BROADCAST));
+    probe_targets(&ctx, &targets, timeout);
+    state::expire_devices();
+    PROBING.store(false, Ordering::SeqCst);
+    state::devices()
+}
 
+/// 发送前对单台设备补一次探测（端口未知或快照过期时）。
+pub fn probe_one(ip: IpAddr, timeout_ms: Option<u64>) -> Option<state::HuaweiDevice> {
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(1500).clamp(500, 3000));
+    let ctx = state::probe_context()?;
+    if !PROBING.swap(true, Ordering::SeqCst) {
+        probe_targets(&ctx, &[ip], timeout);
+        PROBING.store(false, Ordering::SeqCst);
+    }
+    state::devices()
+        .into_iter()
+        .find(|device| device.ip == ip.to_string())
+}
+
+fn probe_targets(ctx: &DiscoveryCtx, targets: &[IpAddr], timeout: Duration) {
+    let socket = match UdpSocket::bind(("0.0.0.0", 0)) {
+        Ok(socket) => socket,
+        Err(e) => {
+            crate::dlog::dlog(&format!("huawei: 探测 socket 创建失败：{e}"));
+            return;
+        }
+    };
+    let _ = socket.set_broadcast(true);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(150)));
+
+    let rounds = 3u32;
+    let round_timeout = timeout / rounds;
+    let mut buf = vec![0u8; 4096];
+    let mut seq: u64 = 1;
+    for _ in 0..rounds {
+        for target in targets {
+            let local_ip = route_local_ip(*target);
+            if !allowed_local_ip(local_ip, &ctx.interface_whitelist) {
+                continue;
+            }
+            let advertisement = build_advertisement(ctx, local_ip, seq);
+            let message = coap::Message {
+                kind: coap::TYPE_CON,
+                code: coap::CODE_POST,
+                id: next_message_id(seq),
+                token: token_for(seq),
+                options: vec![
+                    (coap::OPT_URI_PATH, b"device_discover".to_vec()),
+                    (coap::OPT_CONTENT_FORMAT, vec![50]),
+                ],
+                payload: with_trailing_nul(advertisement.into_bytes()),
+            };
+            let dest = SocketAddr::new(*target, state::UDP_PORT);
+            if let Err(e) = socket.send_to(&coap::encode(&message), dest) {
+                crate::dlog::dlog(&format!("huawei: 探测发送到 {dest} 失败：{e}"));
+            }
+            seq = seq.wrapping_add(1);
+        }
+
+        let deadline = Instant::now() + round_timeout;
+        while Instant::now() < deadline {
+            match socket.recv_from(&mut buf) {
+                Ok((n, peer)) => {
+                    if !is_private(peer.ip()) {
+                        continue;
+                    }
+                    if let Some(probe) = parse_probe(&buf[..n], peer) {
+                        state::note_device(
+                            probe.id,
+                            probe.name,
+                            probe.ip,
+                            probe.model,
+                            probe.port,
+                        );
+                    }
+                }
+                Err(ref e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) => {
+                    crate::dlog::dlog(&format!("huawei: 探测接收失败：{e}"));
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn route_local_ip(target: IpAddr) -> IpAddr {
+    local_ip_for(SocketAddr::new(target, state::UDP_PORT))
+        .filter(|ip| !ip.is_unspecified())
+        .or_else(|| {
+            local_ip_for(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+                53,
+            ))
+        })
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+}
+
+fn parse_probe(payload: &[u8], peer: SocketAddr) -> Option<PhoneProbe> {
+    let text = trim_trailing_nuls(payload);
+    if text.is_empty() {
+        return None;
+    }
+    let stream = serde_json::Deserializer::from_slice(text).into_iter::<Value>();
+    for value in stream.flatten() {
+        if let Some(probe) = probe_from_value(&value, peer) {
+            return Some(probe);
+        }
+    }
+    None
+}
+
+fn probe_from_value(value: &Value, peer: SocketAddr) -> Option<PhoneProbe> {
     // 手机自报的 wlanIp 必须与 UDP 源一致（协议事实里的来源校验）。
     let wlan_ip = value.get("wlanIp").and_then(Value::as_str).unwrap_or("");
     if !wlan_ip.is_empty() && wlan_ip != peer.ip().to_string() {
@@ -160,12 +297,33 @@ fn parse_probe(payload: &[u8], peer: SocketAddr) -> Option<PhoneProbe> {
         .unwrap_or_default()
         .trim()
         .to_string();
+    let model = value
+        .get("model")
+        .or_else(|| value.get("deviceModel"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let port = value
+        .get("serviceData")
+        .and_then(Value::as_str)
+        .and_then(parse_service_port)
+        .unwrap_or(0);
 
     Some(PhoneProbe {
         id: id.chars().take(64).collect(),
         name: name.chars().take(64).collect(),
         ip: peer.ip().to_string(),
-        model: String::new(),
+        model: model.chars().take(64).collect(),
+        port,
+    })
+}
+
+/// `serviceData` 形如 `port:33651,`；容忍无逗号、空串与非法值。
+pub fn parse_service_port(service_data: &str) -> Option<u16> {
+    service_data.split(',').find_map(|part| {
+        let value = part.trim().strip_prefix("port:")?.trim();
+        value.parse::<u16>().ok().filter(|port| *port > 0)
     })
 }
 
@@ -260,7 +418,7 @@ mod tests {
 
     fn phone_json(wlan: &str) -> Vec<u8> {
         format!(
-            r#"{{"deviceId":"{{\"UDID\":\"A1B2C3D4E5F6\"}}","devicename":"Mate 60","type":14,"mode":1,"bType":5,"wlanIp":"{wlan}","capabilityBitmap":[256]}}"#
+            r#"{{"deviceId":"{{\"UDID\":\"A1B2C3D4E5F6\"}}","devicename":"Mate 60","type":14,"mode":1,"bType":5,"wlanIp":"{wlan}","serviceData":"port:33651,","capabilityBitmap":[256]}}"#
         )
         .into_bytes()
     }
@@ -271,6 +429,28 @@ mod tests {
         assert_eq!(probe.id, "A1B2C3D4E5F6");
         assert_eq!(probe.name, "Mate 60");
         assert_eq!(probe.ip, "192.168.1.5");
+        assert_eq!(probe.port, 33651);
+    }
+
+    #[test]
+    fn service_port_variants() {
+        assert_eq!(parse_service_port("port:33651,"), Some(33651));
+        assert_eq!(parse_service_port("port:33651"), Some(33651));
+        assert_eq!(parse_service_port("foo:1, port:40000 ,bar:2"), Some(40000));
+        assert_eq!(parse_service_port(""), None);
+        assert_eq!(parse_service_port("port:0,"), None);
+        assert_eq!(parse_service_port("port:abc,"), None);
+    }
+
+    #[test]
+    fn parses_first_json_object_in_concatenated_payload() {
+        let payload = format!(
+            "{}{}",
+            String::from_utf8(phone_json("192.168.1.5")).unwrap(),
+            r#"{"deviceId":"{\"UDID\":\"FFFF\"}","devicename":"Other","type":14,"bType":5,"wlanIp":"192.168.1.5"}"#
+        );
+        let probe = parse_probe(payload.as_bytes(), peer()).unwrap();
+        assert_eq!(probe.id, "A1B2C3D4E5F6");
     }
 
     #[test]

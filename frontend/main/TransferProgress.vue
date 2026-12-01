@@ -11,7 +11,7 @@ const sending = computed(() => !!s.value && s.value.direction === "send");
 const finished = computed(() => ["done", "cancelled", "failed"].includes(st.value));
 const isHuawei = computed(() => {
   const cur = s.value;
-  return !!cur && (cur.protocol === "huawei" || String(cur.session_id || "").startsWith("hw-"));
+  return !!cur && (cur.protocol === "huawei" || String(cur.session_id || "").startsWith("hw"));
 });
 
 const title = computed(() => {
