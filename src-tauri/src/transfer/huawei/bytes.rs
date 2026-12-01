@@ -37,44 +37,51 @@ pub fn receive_byte_channel(
     if header.module != 6 {
         return Err(format!("bytes 首帧 module 不是 6：{}", header.module));
     }
-    if payload.len() < 12 + 16 {
+    if payload.len() < 8 + 16 {
         return Err("bytes 握手载荷过短".to_string());
     }
-    let plain = crypto::open_session(&session_key, &payload[..12], &payload[12..])?;
+    let (_, plain) = crypto::open_session_try(&session_key, &payload)?;
     let value: Value = serde_json::from_slice(trim_nul(&plain))
         .map_err(|e| format!("bytes 握手 JSON 解析失败：{e}"))?;
     let byte_key = decode_key(value.get("SESSION_KEY").and_then(Value::as_str))?;
 
-    // 2) ACK：同样用 session_key 加密。
+    // 2) ACK：同样用 session_key 加密；inner seq/flags 沿用来帧（flags|1）。
     let ack = format!(
         "{}\0",
         json!({
             "CODE": 1,
+            "API_VERSION": 2,
+            "MTU_SIZE": 64 * 1024 * 1024u64,
             "DEVICE_ID": device_id,
-            "MTU_SIZE": 4194304,
+            "PKG_NAME": "ohos.InterConnection.iShare",
+            "TRANS_CAPABILITY": 0,
             "AUTH_STATE": "",
         })
     );
-    write_softbus_frame(&mut stream, 6, 0x91, &session_key, ack.as_bytes())?;
+    write_softbus_frame(
+        &mut stream,
+        6,
+        header.seq,
+        header.flags | 1,
+        &session_key,
+        ack.as_bytes(),
+    )?;
 
     // 3) 预览帧：16B bytes 头 + byte_key 加密的（M9 头 + mode2 envelope）。
     let (_flags, frame_payload) = read_bytes_frame(&mut stream)?;
-    if frame_payload.len() < 12 + 16 {
+    if frame_payload.len() < 8 + 16 {
         return Err("bytes 预览帧过短".to_string());
     }
-    let reply = crypto::open_session(&byte_key, &frame_payload[..12], &frame_payload[12..])?;
-    if reply.len() < HEADER_LEN {
-        return Err("bytes 预览内层帧过短".to_string());
-    }
-    let inner_header = Header::decode(&reply[..HEADER_LEN])?;
-    let envelope = control::parse_envelope(&reply[HEADER_LEN..])?;
-    let command_plain = control::open_mode2(&envelope.body, &session_key)?;
+    let (_, reply) = crypto::open_session_try(&byte_key, &frame_payload)?;
+    // 预览帧的内层是 envelope 本身（16B device_hash 开头），没有 24B SoftBus 头。
+    let envelope = control::parse_envelope(&reply)?;
+    let command_plain = control::open_mode2(&envelope.meta, &envelope.cipher, &session_key)?;
     let (command, fields) = control::split_command(&command_plain)?;
     let names = control::parse_preview_names(&fields);
     crate::dlog::dlog(&format!(
-        "huawei: bytes 预览 command={command} names={}（内层 module={}）",
+        "huawei: bytes 预览 command={command} names={} mode={}",
         names.len(),
-        inner_header.module
+        envelope.mode
     ));
 
     // 4) previewOK：外层 byte_key，内层 session_key 的 mode2 envelope。
@@ -86,22 +93,19 @@ pub fn receive_byte_channel(
         }],
     );
     let envelope = control::build_mode2_envelope(&device_hash, &session_key, &ok_plain)?;
-    let mut inner = Vec::with_capacity(HEADER_LEN + envelope.len());
-    inner.extend_from_slice(&Header::new(9, 0, 0, envelope.len() as u32).encode());
-    inner.extend_from_slice(&envelope);
     let mut rng = OsRng;
     let mut nonce = [0u8; 12];
     rng.fill_bytes(&mut nonce);
-    let cipher = crypto::seal_session(&byte_key, &nonce, &inner)?;
-    let mut payload = Vec::with_capacity(12 + cipher.len());
+    let cipher = crypto::seal_session(&byte_key, &nonce, &envelope)?;
+    let mut payload = Vec::with_capacity(nonce.len() + cipher.len());
     payload.extend_from_slice(&nonce);
     payload.extend_from_slice(&cipher);
     write_bytes_frame(&mut stream, 0, &payload)?;
 
     // 5) 保持连接，读取消/后续帧直到对端关闭。
     while let Ok((_flags, data)) = read_bytes_frame(&mut stream) {
-        if data.len() >= 12 + 16 {
-            if let Ok(plain) = crypto::open_session(&byte_key, &data[..12], &data[12..]) {
+        if data.len() >= 8 + 16 {
+            if let Ok((_, plain)) = crypto::open_session_try(&byte_key, &data) {
                 crate::dlog::dlog(&format!(
                     "huawei: bytes 后续帧 {} 字节",
                     plain.len()
@@ -142,6 +146,7 @@ fn read_softbus_frame(stream: &mut TcpStream) -> Result<(Header, Vec<u8>), Strin
 fn write_softbus_frame(
     stream: &mut TcpStream,
     module: u32,
+    seq: u64,
     flags: u32,
     key: &[u8; 32],
     plain: &[u8],
@@ -150,10 +155,10 @@ fn write_softbus_frame(
     let mut nonce = [0u8; 12];
     rng.fill_bytes(&mut nonce);
     let cipher = crypto::seal_session(key, &nonce, plain)?;
-    let mut payload = Vec::with_capacity(12 + cipher.len());
+    let mut payload = Vec::with_capacity(nonce.len() + cipher.len());
     payload.extend_from_slice(&nonce);
     payload.extend_from_slice(&cipher);
-    let header = Header::new(module, 0, flags, payload.len() as u32);
+    let header = Header::new(module, seq, flags, payload.len() as u32);
     stream
         .write_all(&header.encode())
         .and_then(|_| stream.write_all(&payload))

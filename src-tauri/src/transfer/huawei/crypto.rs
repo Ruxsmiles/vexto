@@ -4,12 +4,113 @@
 //! 密钥取会话密钥前 16 字节，AAD 为 64 个 ASCII `A`；nonce 每帧随机。
 
 use aes::Aes256;
-use aes_gcm::aead::consts::U16;
+use aes_gcm::aead::consts::{U12, U16, U20, U32};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm, AesGcm, Nonce};
 
-/// 控制通道：AES-256-GCM + 16 字节 nonce（协议事实）。
+/// 控制/会话通道：AES-256-GCM，nonce 长度按真机实际值（实测挑战为 20B）。
+type Aes256Gcm12 = AesGcm<Aes256, U12>;
 type Aes256Gcm16 = AesGcm<Aes256, U16>;
+type Aes256Gcm20 = AesGcm<Aes256, U20>;
+type Aes256Gcm32 = AesGcm<Aes256, U32>;
+
+/// 接收侧不知道对端 nonce 长度时，依次尝试 20/16/12/32/8。
+/// AES-GCM 的 tag 校验保证不会误判。
+pub fn open_session_try(key: &[u8], data: &[u8]) -> Result<(usize, Vec<u8>), String> {
+    for len in [20usize, 16, 12, 32, 8] {
+        if data.len() > len + 16 {
+            if let Ok(plain) = open_session_any(key, &data[..len], &data[len..]) {
+                return Ok((len, plain));
+            }
+        }
+    }
+    Err("会话解密失败（nonce 长度不匹配）".to_string())
+}
+
+/// 真机的挑战与后续帧可能用 12/16/20/32 字节 nonce；统一走这里。
+pub fn seal_session_any(
+    key: &[u8],
+    nonce: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    let key = key.get(..32).ok_or("AES-256-GCM 密钥不足 32 字节")?;
+    match nonce.len() {
+        12 => Aes256Gcm12::new_from_slice(key)
+            .map_err(|e| format!("AES-256-GCM 初始化失败：{e}"))?
+            .encrypt(
+                Nonce::<U12>::from_slice(nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: &[],
+                },
+            )
+            .map_err(|e| format!("会话加密失败：{e}")),
+        16 => seal_control(key, nonce, plaintext),
+        20 => Aes256Gcm20::new_from_slice(key)
+            .map_err(|e| format!("AES-256-GCM 初始化失败：{e}"))?
+            .encrypt(
+                Nonce::<U20>::from_slice(nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: &[],
+                },
+            )
+            .map_err(|e| format!("会话加密失败：{e}")),
+        32 => Aes256Gcm32::new_from_slice(key)
+            .map_err(|e| format!("AES-256-GCM 初始化失败：{e}"))?
+            .encrypt(
+                Nonce::<U32>::from_slice(nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: &[],
+                },
+            )
+            .map_err(|e| format!("会话加密失败：{e}")),
+        other => Err(format!("不支持的 nonce 长度：{other}")),
+    }
+}
+
+pub fn open_session_any(
+    key: &[u8],
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, String> {
+    let key = key.get(..32).ok_or("AES-256-GCM 密钥不足 32 字节")?;
+    match nonce.len() {
+        12 => Aes256Gcm12::new_from_slice(key)
+            .map_err(|e| format!("AES-256-GCM 初始化失败：{e}"))?
+            .decrypt(
+                Nonce::<U12>::from_slice(nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad: &[],
+                },
+            )
+            .map_err(|_| "会话解密失败".to_string()),
+        16 => open_control(key, nonce, ciphertext),
+        20 => Aes256Gcm20::new_from_slice(key)
+            .map_err(|e| format!("AES-256-GCM 初始化失败：{e}"))?
+            .decrypt(
+                Nonce::<U20>::from_slice(nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad: &[],
+                },
+            )
+            .map_err(|_| "会话解密失败".to_string()),
+        32 => Aes256Gcm32::new_from_slice(key)
+            .map_err(|e| format!("AES-256-GCM 初始化失败：{e}"))?
+            .decrypt(
+                Nonce::<U32>::from_slice(nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad: &[],
+                },
+            )
+            .map_err(|_| "会话解密失败".to_string()),
+        other => Err(format!("不支持的 nonce 长度：{other}")),
+    }
+}
 
 /// module21 内层帧：AES-256-GCM + 12 字节 nonce（AAD 为空）。
 pub fn open_session(key: &[u8], nonce: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {

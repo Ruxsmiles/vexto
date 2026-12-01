@@ -122,7 +122,17 @@ pub fn build_envelope(device_hash: &[u8; 16], mode: u64, body: &[u8]) -> Vec<u8>
 }
 
 pub fn build_challenge(device_hash: &[u8; 16], meta: &[u8], cipher: &[u8]) -> Vec<u8> {
-    let mut out = envelope_prefix(device_hash, 3);
+    build_encrypted_frame(device_hash, 3, meta, cipher)
+}
+
+/// mode2/3 的加密帧：meta 段（含 nonce）与 cipher 段各自带 varint 长度。
+pub fn build_encrypted_frame(
+    device_hash: &[u8; 16],
+    mode: u64,
+    meta: &[u8],
+    cipher: &[u8],
+) -> Vec<u8> {
+    let mut out = envelope_prefix(device_hash, mode);
     tlv::write_varint(meta.len() as u64, &mut out);
     out.extend_from_slice(meta);
     tlv::write_varint(cipher.len() as u64, &mut out);
@@ -145,7 +155,7 @@ pub fn parse_envelope(buf: &[u8]) -> Result<Envelope, String> {
     }
     let mode = tlv::read_varint(buf, &mut pos)?;
 
-    if mode == 3 {
+    if mode == 2 || mode == 3 {
         let meta = take_section(buf, &mut pos, "meta")?;
         let cipher = take_section(buf, &mut pos, "cipher")?;
         Ok(Envelope {
@@ -190,27 +200,14 @@ pub fn control_command(number: u64, fields: Vec<Tlv>) -> Vec<u8> {
     }])
 }
 
-fn mode2_body(nonce: &[u8; 16], ciphertext: &[u8]) -> Vec<u8> {
-    let mut body = Vec::with_capacity(18 + ciphertext.len());
-    tlv::write_varint(1, &mut body);
-    tlv::write_varint(16, &mut body);
-    body.extend_from_slice(nonce);
-    body.extend_from_slice(ciphertext);
-    body
-}
-
-pub(crate) fn open_mode2(body: &[u8], session_key: &[u8; 32]) -> Result<Vec<u8>, String> {
-    let mut pos = 0usize;
-    let tag = tlv::read_varint(body, &mut pos)?;
-    let len = tlv::read_varint(body, &mut pos)? as usize;
-    if tag != 1 || len != 16 {
-        return Err("控制帧缺少 16 字节 nonce".to_string());
-    }
-    let end = pos.checked_add(len).ok_or("nonce 长度溢出")?;
-    if end > body.len() {
-        return Err("控制帧 nonce 被截断".to_string());
-    }
-    crypto::open_control(session_key, &body[pos..end], &body[end..])
+pub(crate) fn open_mode2(
+    meta: &[u8],
+    ciphertext: &[u8],
+    session_key: &[u8; 32],
+) -> Result<Vec<u8>, String> {
+    let items = tlv::parse(meta)?;
+    let nonce = tlv::get(&items, 1).ok_or("控制帧 meta 缺少 nonce")?;
+    crypto::open_session_any(session_key, nonce, ciphertext)
 }
 
 fn send_control(
@@ -226,8 +223,11 @@ fn send_control(
     let mut nonce = [0u8; 16];
     rng.fill_bytes(&mut nonce);
     let ciphertext = crypto::seal_control(session_key, &nonce, &plain)?;
-    let body = mode2_body(&nonce, &ciphertext);
-    let envelope = build_envelope(device_hash, 2, &body);
+    let meta = tlv::encode(&[Tlv {
+        tag: 1,
+        value: nonce.to_vec(),
+    }]);
+    let envelope = build_encrypted_frame(device_hash, 2, &meta, &ciphertext);
     write_frame(stream, 9, *seq, 0, &envelope)?;
     *seq = seq.wrapping_add(1);
     Ok(())
@@ -243,10 +243,15 @@ pub(crate) fn build_mode2_envelope(
     let mut nonce = [0u8; 16];
     rng.fill_bytes(&mut nonce);
     let ciphertext = crypto::seal_control(session_key, &nonce, plaintext)?;
-    Ok(build_envelope(
+    let meta = tlv::encode(&[Tlv {
+        tag: 1,
+        value: nonce.to_vec(),
+    }]);
+    Ok(build_encrypted_frame(
         device_hash,
         2,
-        &mode2_body(&nonce, &ciphertext),
+        &meta,
+        &ciphertext,
     ))
 }
 
@@ -296,7 +301,7 @@ fn trim_nul_bytes(bytes: &[u8]) -> &[u8] {
 }
 
 fn open_m21(payload: &[u8], session_key: &[u8; 32]) -> Result<(Header, Vec<u8>), String> {
-    if payload.len() < softbus::HEADER_LEN + 12 + 16 {
+    if payload.len() < softbus::HEADER_LEN + 8 + 16 {
         return Err("module21 帧过短".to_string());
     }
     let inner = Header::decode_any(&payload[..softbus::HEADER_LEN])?;
@@ -306,9 +311,8 @@ fn open_m21(payload: &[u8], session_key: &[u8; 32]) -> Result<(Header, Vec<u8>),
     if end > payload.len() {
         return Err("module21 内层帧被截断".to_string());
     }
-    let nonce = &payload[softbus::HEADER_LEN..softbus::HEADER_LEN + 12];
-    let ciphertext = &payload[softbus::HEADER_LEN + 12..end];
-    let plain = crypto::open_session(session_key, nonce, ciphertext)?;
+    let (_, plain) =
+        crypto::open_session_try(session_key, &payload[softbus::HEADER_LEN..end])?;
     Ok((inner, plain))
 }
 
@@ -316,6 +320,7 @@ fn build_m21(
     session_key: &[u8; 32],
     magic: u32,
     module: u32,
+    inner_seq: u64,
     flags: u32,
     plain: &[u8],
 ) -> Result<Vec<u8>, String> {
@@ -323,11 +328,11 @@ fn build_m21(
     let mut nonce = [0u8; 12];
     rng.fill_bytes(&mut nonce);
     let ciphertext = crypto::seal_session(session_key, &nonce, plain)?;
-    let inner_len = 12 + ciphertext.len();
+    let inner_len = nonce.len() + ciphertext.len();
     let inner = Header {
         magic,
         module,
-        seq: 0,
+        seq: inner_seq,
         flags,
         len: inner_len as u32,
     };
@@ -342,17 +347,19 @@ fn build_m21(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_m21(
     stream: &mut TcpStream,
     seq: &mut u64,
     session_key: &[u8; 32],
     magic: u32,
     module: u32,
+    inner_seq: u64,
     flags: u32,
     plain: &[u8],
 ) -> Result<(), String> {
     // `build_m21` 已经包含外层 24B SoftBus 头，不能再走 write_frame 包一层。
-    let bytes = build_m21(session_key, magic, module, flags, plain)?;
+    let bytes = build_m21(session_key, magic, module, inner_seq, flags, plain)?;
     let _ = seq;
     stream
         .write_all(&bytes)
@@ -410,13 +417,14 @@ fn handle_meta_info(
     stream: &mut TcpStream,
     seq: &mut u64,
     session_key: &[u8; 32],
+    inner: &Header,
     plain: &[u8],
     ctx: &ControlCtx,
 ) -> Result<(), String> {
     let value: Value = serde_json::from_slice(trim_nul_bytes(plain))
         .map_err(|e| format!("MetaNode JSON 解析失败：{e}"))?;
     crate::dlog::dlog(&format!(
-        "huawei: MetaNode info {} type={}",
+        "huawei: MetaNode info {} type={} seq={}",
         value
             .get("DEVICE_NAME")
             .and_then(Value::as_str)
@@ -424,7 +432,8 @@ fn handle_meta_info(
         value
             .get("DEVICE_TYPE_ID")
             .and_then(Value::as_u64)
-            .unwrap_or(0)
+            .unwrap_or(0),
+        inner.seq
     ));
     let our_meta = format!(
         "{}\0",
@@ -442,14 +451,17 @@ fn handle_meta_info(
         0xFFFF0002,
         5,
         0,
+        0,
         our_meta.as_bytes(),
     )?;
+    // 参考实现：META_ACK 的 inner seq 沿用来帧 seq。
     send_m21(
         stream,
         seq,
         session_key,
         0xFFFF0008,
         5,
+        inner.seq,
         0,
         b"META_DEVICE_INFO_ACK\0",
     )
@@ -459,11 +471,18 @@ fn handle_byte_endpoint(
     stream: &mut TcpStream,
     seq: &mut u64,
     session_key: &[u8; 32],
+    inner: &Header,
     plain: &[u8],
     media: &MediaCtx,
 ) -> Result<(), String> {
-    let _value: Value = serde_json::from_slice(trim_nul_bytes(plain))
+    let value: Value = serde_json::from_slice(trim_nul_bytes(plain))
         .map_err(|e| format!("module16 JSON 解析失败：{e}"))?;
+    crate::dlog::dlog(&format!(
+        "huawei: module16 请求 CODE={} P2P_PORT={} seq={}",
+        value.get("CODE").and_then(Value::as_u64).unwrap_or(0),
+        value.get("P2P_PORT").and_then(Value::as_u64).unwrap_or(0),
+        inner.seq
+    ));
     let (listener, port) = bind_endpoint(media.control_port)?;
     let key = media.session_key;
     let device_id = media.device_id.clone();
@@ -489,6 +508,7 @@ fn handle_byte_endpoint(
         session_key,
         0xFFFF0004,
         16,
+        inner.seq,
         1,
         reply.as_bytes(),
     )
@@ -498,11 +518,17 @@ fn handle_file_endpoint(
     stream: &mut TcpStream,
     seq: &mut u64,
     session_key: &[u8; 32],
+    inner: &Header,
     plain: &[u8],
     media: &MediaCtx,
 ) -> Result<(), String> {
     let value: Value = serde_json::from_slice(trim_nul_bytes(plain))
         .map_err(|e| format!("module17 JSON 解析失败：{e}"))?;
+    crate::dlog::dlog(&format!(
+        "huawei: module17 请求 CODE={} seq={}",
+        value.get("CODE").and_then(Value::as_u64).unwrap_or(0),
+        inner.seq
+    ));
     let key_text = value
         .get("SESSION_KEY")
         .and_then(Value::as_str)
@@ -546,6 +572,7 @@ fn handle_file_endpoint(
         session_key,
         0xFFFF0004,
         17,
+        inner.seq,
         1,
         reply.as_bytes(),
     )
@@ -716,6 +743,10 @@ fn ensure_auth_time(deadline: Instant) -> Result<(), String> {
     }
 }
 
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn emit_progress(
     session_id: &str,
     status: &str,
@@ -816,7 +847,7 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
     ensure_auth_time(auth_deadline)?;
     let (_, payload) = read_frame(&mut stream, MAX_FRAME_BYTES)?;
     let envelope = parse_envelope(&payload)?;
-    let _phone_public = parse_public_key(&envelope.body, 1)?;
+    let phone_public = parse_public_key(&envelope.body, 1)?;
     let our_public = public_key_body(2, &ctx.identity.pub_spki_der);
     write_frame(
         &mut stream,
@@ -833,30 +864,58 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
     if envelope.mode != 3 {
         return Err(format!("挑战帧 mode 不是 3：{}", envelope.mode));
     }
-    let meta = tlv::parse(&envelope.meta)?;
-    let nonce_bytes = tlv::get(&meta, 1).ok_or("挑战缺少 nonce")?;
-    let nonce: [u8; 16] = nonce_bytes
-        .try_into()
-        .map_err(|_| "挑战 nonce 不是 16 字节")?;
+    crate::dlog::dlog(&format!(
+        "huawei: challenge meta={} cipher={} secure={}",
+        hex_bytes(&envelope.meta),
+        envelope.cipher.len(),
+        secure_version
+    ));
+    // 参考实现的流程：OAEP 明文 = TLV6{TLV3{48B 挑战材料}}；
+    // 挑战材料 = 16B nonce + 32B AES key。PC 生成新的 32B 会话密钥，
+    // 先用挑战的 AES key/nonce 保护它，再用手机公钥做 RSA-OAEP 发回。
     let plain = ctx
         .identity
         .decrypt_session_key(&envelope.cipher, secure_version)?;
-    if plain.len() != 48 {
-        return Err(format!("会话材料长度异常：{}", plain.len()));
+    crate::dlog::dlog(&format!(
+        "huawei: challenge plain={} len={}",
+        hex_bytes(&plain[..plain.len().min(8)]),
+        plain.len()
+    ));
+    let outer = tlv::parse(&plain)?;
+    let inner_raw = tlv::get(&outer, 6).ok_or("挑战明文缺少 TLV6")?;
+    let inner = tlv::parse(inner_raw)?;
+    let challenge = tlv::get(&inner, 3).ok_or("挑战明文缺少 TLV3")?;
+    if challenge.len() != 48 {
+        return Err(format!("挑战材料长度异常：{}", challenge.len()));
     }
+    let challenge_nonce = &challenge[..16];
+    let challenge_key = &challenge[16..];
+    let mut rng = OsRng;
     let mut session_key = [0u8; 32];
-    session_key.copy_from_slice(&plain[16..48]);
-    let wrapped = crypto::seal_control(&session_key, &nonce, &session_key)?;
+    rng.fill_bytes(&mut session_key);
+    let encrypted = crypto::seal_control(challenge_key, challenge_nonce, &session_key)?;
+    let confirm_payload = tlv::encode(&[Tlv {
+        tag: 6,
+        value: tlv::encode(&[Tlv {
+            tag: 4,
+            value: encrypted,
+        }]),
+    }]);
+    let rsa_cipher =
+        ctx.identity
+            .encrypt_to_peer(&phone_public, &confirm_payload, secure_version)?;
+    let mut meta_bytes = [0u8; 8];
+    rng.fill_bytes(&mut meta_bytes);
     let meta_tlv = tlv::encode(&[Tlv {
         tag: 1,
-        value: nonce.to_vec(),
+        value: meta_bytes.to_vec(),
     }]);
     write_frame(
         &mut stream,
         9,
         0,
         0,
-        &build_challenge(&device_hash, &meta_tlv, &wrapped),
+        &build_challenge(&device_hash, &meta_tlv, &rsa_cipher),
     )?;
 
     // 5) 手机 M9 mode2 offer。
@@ -866,7 +925,7 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
     if envelope.mode != 2 {
         return Err(format!("offer 帧 mode 不是 2：{}", envelope.mode));
     }
-    let plain = open_mode2(&envelope.body, &session_key)?;
+    let plain = open_mode2(&envelope.meta, &envelope.cipher, &session_key)?;
     let (command, fields) = split_command(&plain)?;
     if command != 7 {
         return Err(format!("认证后第一条命令不是 offer：{command}"));
@@ -1018,19 +1077,30 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
         if header.module == 21 {
             match open_m21(&payload, &session_key) {
                 Ok((inner, plain)) => {
+                    crate::dlog::dlog(&format!(
+                        "huawei: {session_id} module21 magic=0x{:08X} module={} seq={} flags={}",
+                        inner.magic, inner.module, inner.seq, inner.flags
+                    ));
                     let result = match (inner.magic, inner.module) {
                         (0xFFFF0002, 5) => handle_meta_info(
                             &mut stream,
                             &mut seq,
                             &session_key,
+                            &inner,
                             &plain,
                             ctx.as_ref(),
                         ),
-                        (0xFFFF0008, 5) => Ok(()),
+                        (0xFFFF0008, 5) => {
+                            crate::dlog::dlog(&format!(
+                                "huawei: {session_id} 收到手机 META_ACK"
+                            ));
+                            Ok(())
+                        }
                         (0xFFFF0004, 16) => handle_byte_endpoint(
                             &mut stream,
                             &mut seq,
                             &session_key,
+                            &inner,
                             &plain,
                             &media,
                         ),
@@ -1038,6 +1108,7 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
                             &mut stream,
                             &mut seq,
                             &session_key,
+                            &inner,
                             &plain,
                             &media,
                         ),
@@ -1074,7 +1145,7 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
         if envelope.mode != 2 {
             continue;
         }
-        let plain = match open_mode2(&envelope.body, &session_key) {
+        let plain = match open_mode2(&envelope.meta, &envelope.cipher, &session_key) {
             Ok(value) => value,
             Err(e) => break End::Failed(e),
         };
@@ -1202,8 +1273,11 @@ mod tests {
             value: b"user_confirm".to_vec(),
         }]);
         let ciphertext = crypto::seal_control(&key, &nonce, &plain).unwrap();
-        let body = mode2_body(&nonce, &ciphertext);
-        assert_eq!(open_mode2(&body, &key).unwrap(), plain);
+        let meta = tlv::encode(&[Tlv {
+            tag: 1,
+            value: nonce.to_vec(),
+        }]);
+        assert_eq!(open_mode2(&meta, &ciphertext, &key).unwrap(), plain);
     }
 
     #[test]

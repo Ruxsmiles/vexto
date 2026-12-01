@@ -148,6 +148,19 @@ pub struct Settings {
     pub caps_check: u32,
 }
 
+/// Settings 固定 100 字节布局（接收端回复用；与参考实现一致）。
+pub fn settings_payload(encrypt_headers: bool) -> Vec<u8> {
+    let mut payload = vec![0u8; 100];
+    payload[0..2].copy_from_slice(&1472u16.to_be_bytes());
+    payload[2..4].copy_from_slice(&2u16.to_be_bytes());
+    payload[4..8].copy_from_slice(&1u32.to_be_bytes());
+    payload[16..20].copy_from_slice(&1472u32.to_be_bytes());
+    payload[20..24].copy_from_slice(&(if encrypt_headers { 0x100u32 } else { 0 }).to_be_bytes());
+    payload[91] = u8::from(encrypt_headers);
+    payload[96..100].copy_from_slice(&1u32.to_be_bytes());
+    payload
+}
+
 pub fn parse_settings(payload: &[u8]) -> Result<Settings, String> {
     if payload.len() < 100 {
         return Err(format!("Settings payload 应为 100 字节，实际 {}", payload.len()));
@@ -397,24 +410,53 @@ fn run_file_channel(
         };
         match frame.kind {
             KIND_SETTINGS => {
-                let plain = crypto::open_dfile(file_key, &frame.payload)?;
-                let inner = parse_control_plain(&plain)?;
-                if inner.kind != KIND_SETTINGS {
-                    return Err(format!("Settings 内层 kind 异常：{}", inner.kind));
-                }
-                let settings = parse_settings(&inner.payload)?;
-                session = inner.session;
-                transaction = inner.transaction;
+                // 真机的 Settings 是明文帧；接收端校验后回一帧自己的 Settings。
+                crate::dlog::dlog(&format!(
+                    "huawei: {} DFile Settings len={}",
+                    ctx.session_id,
+                    frame.payload.len()
+                ));
+                let settings_bytes = if frame.payload.len() >= 100
+                    && parse_settings(&frame.payload)
+                        .map(|settings| settings.mtu >= 512 && settings.mtu <= 1500)
+                        .unwrap_or(false)
+                {
+                    frame.payload.clone()
+                } else {
+                    let plain = crypto::open_dfile(file_key, &frame.payload)?;
+                    let inner = parse_control_plain(&plain)?;
+                    inner.payload
+                };
+                let settings = parse_settings(&settings_bytes)?;
                 crate::dlog::dlog(&format!(
                     "huawei: {} Settings MTU={} conn={} headerEnc={} caps=0x{:X}",
                     ctx.session_id, settings.mtu, settings.connection_type,
                     settings.header_enc, settings.caps_check
                 ));
+                let reply = Frame {
+                    kind: KIND_SETTINGS,
+                    flags: 0,
+                    session: 0,
+                    transaction: 0,
+                    payload: settings_payload(true),
+                };
+                stream
+                    .write_all(&reply.encode())
+                    .map_err(|e| format!("发送 DFile Settings 失败：{e}"))?;
             }
             KIND_FILE_HEADER => {
                 let plain = crypto::open_dfile(file_key, &frame.payload)?;
                 let inner = parse_control_plain(&plain)?;
+                // kind2 ACK 的 session/transaction 要沿用来帧（真机 transaction=1）。
+                session = frame.session;
+                transaction = frame.transaction;
                 let entries = parse_file_header(&inner.payload)?;
+                crate::dlog::dlog(&format!(
+                    "huawei: {} 文件头 {} 个文件 tx={}",
+                    ctx.session_id,
+                    entries.len(),
+                    transaction
+                ));
                 for entry in &entries {
                     if entry.size > MAX_FILE_BYTES {
                         return Err(format!("单文件超过 4 GiB：{}", entry.size));

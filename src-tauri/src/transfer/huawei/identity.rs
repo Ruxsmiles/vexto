@@ -97,7 +97,30 @@ fn hex_upper(bytes: &[u8]) -> String {
 }
 
 impl HwIdentity {
-    /// 解密手机用 RSA-OAEP 发来的 16B nonce + 32B 会话密钥。
+    /// 用手机公钥做 RSA-OAEP（确认新会话密钥用）。
+    pub fn encrypt_to_peer(
+        &self,
+        peer_spki_der: &[u8],
+        plaintext: &[u8],
+        secure_version: u8,
+    ) -> Result<Vec<u8>, String> {
+        let peer = RsaPublicKey::from_public_key_der(peer_spki_der)
+            .map_err(|e| format!("解析手机公钥失败：{e}"))?;
+        let mut rng = rsa::rand_core::OsRng;
+        if secure_version == 1 {
+            peer.encrypt(
+                &mut rng,
+                Oaep::new_with_mgf_hash::<Sha256, Sha1>(),
+                plaintext,
+            )
+            .map_err(|e| format!("OAEP 加密确认失败：{e}"))
+        } else {
+            peer.encrypt(&mut rng, Oaep::new::<Sha256>(), plaintext)
+                .map_err(|e| format!("OAEP 加密确认失败：{e}"))
+        }
+    }
+
+    /// 解密手机用 RSA-OAEP 发来的挑战（TLV6→TLV3→48B）。
     pub fn decrypt_session_key(
         &self,
         ciphertext: &[u8],
