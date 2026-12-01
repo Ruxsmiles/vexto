@@ -1,0 +1,112 @@
+//! 华为分享的 AES-128-GCM 通道与 DFile 数据帧加解密。
+//!
+//! 协议事实：DFile 数据帧 payload = `ciphertext || tag || nonce(12B)`，
+//! 密钥取会话密钥前 16 字节，AAD 为 64 个 ASCII `A`；nonce 每帧随机。
+
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes128Gcm, Nonce};
+
+pub const DFILE_AAD: [u8; 64] = [b'A'; 64];
+
+fn cipher(key: &[u8]) -> Result<Aes128Gcm, String> {
+    let key = key
+        .get(..16)
+        .ok_or("AES-GCM 密钥不足 16 字节")?;
+    Aes128Gcm::new_from_slice(key).map_err(|e| format!("AES-128-GCM 初始化失败：{e}"))
+}
+
+pub fn open_channel(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, String> {
+    if nonce.len() != 12 {
+        return Err(format!("AES-GCM nonce 必须是 12 字节，实际 {}", nonce.len()));
+    }
+    cipher(key)?
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
+        .map_err(|_| "AES-GCM 解密失败（密钥/nonce/AAD 不匹配或密文被篡改）".to_string())
+}
+
+pub fn seal_channel(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    if nonce.len() != 12 {
+        return Err(format!("AES-GCM nonce 必须是 12 字节，实际 {}", nonce.len()));
+    }
+    cipher(key)?
+        .encrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
+        .map_err(|e| format!("AES-GCM 加密失败：{e}"))
+}
+
+/// 解 DFile 数据帧：`ciphertext || tag || nonce(12B)`。
+pub fn open_dfile(key: &[u8], payload: &[u8]) -> Result<Vec<u8>, String> {
+    if payload.len() < 16 + 12 {
+        return Err("DFile 数据帧过短".to_string());
+    }
+    let (cipher_and_tag, nonce) = payload.split_at(payload.len() - 12);
+    open_channel(key, nonce, &DFILE_AAD, cipher_and_tag)
+}
+
+/// 组 DFile 数据帧（nonce 由调用方提供，测试与后续发送方向用）。
+pub fn seal_dfile_with_nonce(
+    key: &[u8],
+    nonce: &[u8; 12],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut out = seal_channel(key, nonce, &DFILE_AAD, plaintext)?;
+    out.extend_from_slice(nonce);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nist_empty_plaintext_vector() {
+        let key = [0u8; 16];
+        let nonce = [0u8; 12];
+        let out = seal_channel(&key, &nonce, &[], &[]).unwrap();
+        let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "58e2fccefa7e3061367f1d57a4e7455a");
+        let opened = open_channel(&key, &nonce, &[], &out).unwrap();
+        assert!(opened.is_empty());
+    }
+
+    #[test]
+    fn dfile_roundtrip_and_aad_check() {
+        let key = [7u8; 16];
+        let nonce = [3u8; 12];
+        let plain = b"Vexto huawei share";
+        let payload = seal_dfile_with_nonce(&key, &nonce, plain).unwrap();
+        assert_eq!(open_dfile(&key, &payload).unwrap(), plain);
+
+        // 改 AAD 必须失败（防止同密钥跨通道误用）。
+        let mut wrong = Vec::new();
+        wrong.extend_from_slice(b"not-64-A");
+        assert!(open_channel(&key, &nonce, &wrong, &payload[..payload.len() - 12]).is_err());
+    }
+
+    #[test]
+    fn rejects_short_payloads() {
+        assert!(open_dfile(&[0u8; 16], &[0u8; 20]).is_err());
+        assert!(open_channel(&[0u8; 8], &[0u8; 12], &[], &[]).is_err());
+    }
+}

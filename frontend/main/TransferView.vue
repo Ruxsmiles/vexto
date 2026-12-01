@@ -248,6 +248,35 @@ function subText(item) {
           </button>
         </div>
 
+        <div class="rv-hw" id="hwShareCard">
+          <div class="rv-hw-head">
+            <span class="rv-hw-label">{{ $t("main.hwTitle") }}</span>
+            <button
+              id="hwShare"
+              class="switch"
+              type="button"
+              role="switch"
+              :aria-checked="transfer.hwEnabled.value ? 'true' : 'false'"
+              :title="$t('main.hwHint')"
+              @click="transfer.toggleHuawei()"
+            >
+              <span class="switch-knob"></span>
+            </button>
+          </div>
+          <div class="rv-hw-state" id="hwShareState">{{ transfer.hwStateText.value }}</div>
+          <template v-if="transfer.hwEnabled.value">
+            <div class="rv-hw-list" v-if="transfer.hwDevices.value.length">
+              <div class="rv-hw-title">{{ $t("main.hwDevices") }}</div>
+              <div class="rv-hw-item" v-for="d in transfer.hwDevices.value" :key="d.id">
+                <span class="rv-hw-name" :title="d.name || d.id">{{ d.name || d.id }}</span>
+                <span class="rv-hw-ip">{{ d.ip }}</span>
+              </div>
+            </div>
+            <div class="rv-hw-empty" v-else>{{ $t("main.hwNoDevices") }}</div>
+            <div class="rv-hw-hint">{{ $t("main.hwHint") }}</div>
+          </template>
+        </div>
+
         <div class="rv-dir">
           <span class="path-text" id="localDir">{{ transfer.receiveDir.value || "—" }}</span>
           <button

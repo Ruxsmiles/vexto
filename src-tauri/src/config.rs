@@ -316,6 +316,13 @@ pub struct Config {
     /// 网络接口白名单（逗号分隔的 IP 前缀；空 = 所有网卡）。
     #[serde(default)]
     pub transfer_interface_whitelist: String,
+    /// 华为分享（接收）：默认关。开启后监听 UDP 5684 并回应手机探测，
+    /// 手机端需打开「华为分享」且与本机在同一局域网。
+    #[serde(default)]
+    pub enable_huawei_share: bool,
+    /// 华为分享 TCP 端口。0 = 在 38790–38819 内自动选择可用端口。
+    #[serde(default)]
+    pub huawei_port: u16,
 
     // ---- 本机剪贴板历史（ADR-106）----
     /// 是否记录剪贴板文本。关闭后不再新增，已有记录保留。
@@ -708,6 +715,8 @@ impl Default for Config {
             transfer_device_model: d_transfer_device_model(),
             transfer_peer_timeout_secs: d_transfer_peer_timeout(),
             transfer_interface_whitelist: String::new(),
+            enable_huawei_share: false,
+            huawei_port: 0,
             max_speed_kb: 0,
             max_concurrent: d_max_concurrent(),
             max_connection_per_server: d_connections(),
@@ -1789,5 +1798,18 @@ mod tests {
         .unwrap();
         assert_eq!(c2.tray_left_click, "tasks");
         assert_eq!(c2.screenshot_name_rule, "shot_$uuid$.png");
+    }
+
+    /// 华为分享默认关：升级后不会静默监听 UDP 5684；老配置缺字段同样按关处理。
+    #[test]
+    fn huawei_share_defaults_to_off() {
+        let c: Config = serde_json::from_str("{}").unwrap();
+        assert!(!c.enable_huawei_share);
+        assert_eq!(c.huawei_port, 0);
+
+        let c2: Config =
+            serde_json::from_str(r#"{"enable_huawei_share":true,"huawei_port":38790}"#).unwrap();
+        assert!(c2.enable_huawei_share);
+        assert_eq!(c2.huawei_port, 38790);
     }
 }

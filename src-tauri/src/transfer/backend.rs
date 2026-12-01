@@ -83,6 +83,13 @@ impl TransferConfig {
     }
 }
 
+/// 来源协议缺省值：旧前端 / 旧记录按 LocalSend 处理。
+/// serde 通过字符串路径调用，rustc 看不到这次使用。
+#[allow(dead_code)]
+fn default_protocol() -> String {
+    "localsend".to_string()
+}
+
 /// 一台已发现的设备（快照，给 IPC / 状态行用）。
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Peer {
@@ -123,6 +130,9 @@ pub struct IncomingRequest {
     pub sender_type: String,
     pub total_bytes: u64,
     pub files: Vec<IncomingFile>,
+    /// 来源协议：`localsend` / `huawei`。
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
 }
 
 /// 传输页里的一行文件。
@@ -157,6 +167,9 @@ pub struct ActiveTransfer {
     pub total: u64,
     pub speed_bps: Option<u64>,
     pub files: Vec<ActiveFile>,
+    /// 来源协议：`localsend` / `huawei`。
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
     /// 是否已经落过历史（后端内部用，不发给前端）
     #[serde(skip)]
     pub recorded: bool,
@@ -211,14 +224,6 @@ pub trait TransferBackend: Send + Sync {
         files: &[PathBuf],
         pin: Option<String>,
     ) -> Result<TransferHandle, String>;
-    /// 待确认的传入请求（最旧在前）。
-    fn pending_requests(&self) -> Vec<IncomingRequest>;
-    /// 接受 / 拒绝一条传入请求。
-    fn respond(&self, session_id: &str, accept: bool) -> Result<(), RespondError>;
-    /// 当前 / 刚结束的传输快照（传输页数据源；窗口中途打开也能还原进度）。
-    fn active_transfers(&self) -> Vec<ActiveTransfer>;
-    /// 取消一次**接收中**的会话。发送侧取消用 `send::cancel_send`。
-    fn cancel_receive(&self, session_id: &str) -> Result<(), String>;
 }
 
 #[cfg(test)]

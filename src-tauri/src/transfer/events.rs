@@ -8,6 +8,11 @@ use serde::Serialize;
 
 use super::backend::{IncomingRequest, Peer};
 
+/// 华为分享的进度事件复用同一个出口；这里只是把 `server::emit`
+/// 暴露给华为模块，事件出口的唯一实现仍在 `server.rs`（它同时维护
+/// LocalSend 的传输快照，按 `hw-` 前缀跳过华为会话）。
+pub(crate) use super::server::emit;
+
 /// 一条收/发进度（含终态）。`direction` 是 `"recv"` / `"send"`。
 #[derive(Clone, Debug, Serialize)]
 pub struct ProgressView {
@@ -41,6 +46,8 @@ pub enum TransferEvent {
     Progress { view: ProgressView },
     /// 一句话提示（如「已拒绝」「发送失败」）。
     Notice { message: String },
+    /// 华为分享的设备快照变化（只做接收，设备为最近联系过的手机）。
+    HuaweiDevices { devices: Vec<crate::transfer::huawei::HuaweiDevice> },
 }
 
 #[cfg(test)]

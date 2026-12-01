@@ -1916,23 +1916,18 @@ fn save_tool_config(
         "transfer_device_model",
         "transfer_peer_timeout_secs",
         "transfer_interface_whitelist",
+        "enable_huawei_share",
+        "huawei_port",
     ]
     .iter()
     .any(|k| patch.contains_key(*k))
         && cfg.enable_transfer
-        && !matches!(
-            transfer::server::state(),
-            transfer::server::ServiceState::Stopped
-        )
     {
-        let tc = transfer::TransferConfig::from_app(&cfg);
-        if let Err(e) = transfer::backend()
-            .stop()
-            .and_then(|_| transfer::backend().start(&tc))
-        {
-            warnings.push(
-                t!("warn.transferRestartFailed", detail = e).into_owned(),
-            );
+        // LocalSend 与华为分享由 hub 各自启停：只改了华为端口时，
+        // 不能因为 LocalSend 处于 Stopped 就跳过重启。
+        let restart_warnings = transfer::hub::restart(&cfg);
+        for detail in restart_warnings {
+            warnings.push(t!("warn.transferRestartFailed", detail = detail).into_owned());
         }
     }
 
@@ -3101,7 +3096,7 @@ fn transfer_peers() -> Vec<transfer::Peer> {
 /// 待确认的传入请求（最旧在前）。确认窗与互传视图都从这里拉。
 #[tauri::command]
 fn transfer_pending() -> Vec<transfer::IncomingRequest> {
-    transfer::backend().pending_requests()
+    transfer::hub::pending()
 }
 
 /// 主动刷新设备列表：重发 announce + 探测在线状态 + 剔除已离线设备。
@@ -3114,13 +3109,13 @@ fn transfer_refresh() -> Result<(), String> {
 /// 当前 / 刚结束的传输快照。传输页开场拉一次，之后靠 `transfer:event` 增量更新。
 #[tauri::command]
 fn transfer_active() -> Vec<transfer::ActiveTransfer> {
-    transfer::backend().active_transfers()
+    transfer::hub::active()
 }
 
 /// 取消一次**接收中**的会话（发送侧用 `transfer_cancel_send`，两条路最后都归到同一套事件）。
 #[tauri::command]
 fn transfer_cancel_receive(session_id: String) -> Result<(), String> {
-    transfer::backend().cancel_receive(&session_id)
+    transfer::hub::cancel(&session_id)
 }
 
 /// 选文件卡片要显示「文件 N 个 / 大小 X MB」，前端只有路径，大小在这里补。
@@ -3177,12 +3172,10 @@ fn transfer_history_clear() {
 /// 接受 / 拒绝一条传入请求（§S4.7.2 确认框的两个按钮）。
 #[tauri::command]
 fn transfer_respond(session_id: String, accept: bool) -> Result<(), TransferErrorOut> {
-    transfer::backend()
-        .respond(&session_id, accept)
-        .map_err(|e| TransferErrorOut {
-            code: e.code().to_string(),
-            message: e.message(),
-        })
+    transfer::hub::respond(&session_id, accept).map_err(|e| TransferErrorOut {
+        code: e.code().to_string(),
+        message: e.message(),
+    })
 }
 
 /// 发送文件给一台设备。`target` = 设备指纹或 `ip:port`；异步跑，进度走事件。
@@ -3281,13 +3274,27 @@ fn transfer_restart() -> Result<SimpleOut, String> {
     if !cfg.enable_transfer {
         return Err(t!("error.transferNotEnabled").into_owned());
     }
-    let tc = transfer::TransferConfig::from_app(&cfg);
-    transfer::backend().stop()?;
-    transfer::backend().start(&tc)?;
-    Ok(SimpleOut {
-        ok: true,
-        message: t!("status.transferRestarted").into_owned(),
-    })
+    let warnings = transfer::hub::restart(&cfg);
+    if warnings.is_empty() {
+        Ok(SimpleOut {
+            ok: true,
+            message: t!("status.transferRestarted").into_owned(),
+        })
+    } else {
+        Err(warnings.join("；"))
+    }
+}
+
+/// 华为分享：最近联系过的手机（只做接收）。
+#[tauri::command]
+fn transfer_huawei_devices() -> Vec<transfer::huawei::HuaweiDevice> {
+    transfer::huawei::state::devices()
+}
+
+/// 各接收协议的运行状态（互传页与设置页状态行共用）。
+#[tauri::command]
+fn transfer_protocol_states() -> Vec<transfer::receive::ProtocolState> {
+    transfer::hub::states()
 }
 
 /// 设置页「打开接收目录」：和下载页的「打开下载目录」同义。
@@ -3467,6 +3474,8 @@ fn main() {
             transfer_take_drop,
             transfer_local_info,
             transfer_restart,
+            transfer_huawei_devices,
+            transfer_protocol_states,
             transfer_open_dir,
             open_path,
             take_new_task_prefill,
@@ -3565,11 +3574,10 @@ fn main() {
             // S4：局域网互传自启。发现类服务必须随进程常驻才有人找得到
             // （对方随时可能来连）；失败只记日志与状态行，不阻断启动。
             if cfg.enable_transfer {
-                let tc = transfer::TransferConfig::from_app(&cfg);
-                match transfer::backend().start(&tc) {
-                    Ok(()) => dlog::dlog("setup: 传输服务已启动"),
-                    Err(e) => dlog::dlog(&format!("setup: 传输服务启动失败：{e}")),
+                for warning in transfer::hub::start_enabled(&cfg) {
+                    dlog::dlog(&format!("setup: {warning}"));
                 }
+                dlog::dlog("setup: 传输服务启动流程完成");
             }
 
             // 本机剪贴板历史：只监听剪贴板，不占端口。失败只记日志。
@@ -3633,10 +3641,8 @@ fn main() {
                     if let Err(e) = download::engine::shutdown_all() {
                         dlog::dlog(&format!("exit: 关闭 aria2c 失败：{e}"));
                     }
-                    // 传输服务同理：主动停才能关掉 53317 的 TCP/UDP 监听。
-                    if let Err(e) = transfer::backend().stop() {
-                        dlog::dlog(&format!("exit: 关闭传输服务失败：{e}"));
-                    }
+                    // 传输服务同理：主动停才能关掉 53317 与华为分享的监听。
+                    transfer::hub::stop_all();
                     clipboard::stop();
                     // 「退出时清空已完成记录」：只清终态，出错的任务留着
                     // （用户可能正想排查它为什么失败）。

@@ -44,16 +44,8 @@ use rust_i18n::t;
 /// 1.5 秒足够覆盖手机省电时的慢应答，又不至于让刷新卡太久（并发探测，不累加）。
 const PROBE_TIMEOUT_MS: u64 = 1500;
 
-/// 服务状态快照（给设置页状态行 / IPC 的同步读取）。
-#[derive(Clone, Debug, PartialEq)]
-pub enum ServiceState {
-    /// 未在运行（模块停用，或从未启动过）。
-    Stopped,
-    /// 正在监听。
-    Listening { port: u16 },
-    /// 启动失败。原因要能直接展示给用户（端口被占等）。
-    Failed(String),
-}
+/// 服务状态快照（定义在 `receive.rs`；这里保留旧路径给既有调用方）。
+pub use crate::transfer::receive::ServiceState;
 
 /// 一条待确认的传入请求。`decision_tx` 一发就废（oneshot），所以只能 move 出去。
 struct PendingIncoming {
@@ -148,7 +140,14 @@ pub fn set_event_sink(f: impl Fn(TransferEvent) + Send + Sync + 'static) {
 /// 不必依赖「窗口开着时的那些事件」（风险 71 的同族问题）。
 pub(crate) fn emit(evt: TransferEvent) {
     if let TransferEvent::Progress { view } = &evt {
-        record_progress(view);
+        // 华为分享的进度由它自己的状态表维护；这里只记 LocalSend 的快照，
+        // 否则 `hw-` 会话会混进互传页的传输列表。
+        if !view
+            .session_id
+            .starts_with(crate::transfer::HUAWEI_SESSION_PREFIX)
+        {
+            record_progress(view);
+        }
     }
     let sink = lock(&EVENT_SINK).clone();
     match sink {
@@ -200,6 +199,7 @@ fn record_progress(view: &ProgressView) {
             list.retain(|t| !matches!(t.status.as_str(), "done" | "failed" | "cancelled"));
             list.push(ActiveTransfer {
                 session_id: sid.clone(),
+                protocol: "localsend".into(),
                 direction: view.direction.clone(),
                 peer: peer.clone(),
                 status: "active".into(),
@@ -657,8 +657,26 @@ impl TransferBackend for LanflareBackend {
     ) -> Result<TransferHandle, String> {
         super::send::send_files(peer_id, files, pin)
     }
+}
 
-    fn pending_requests(&self) -> Vec<IncomingRequest> {
+impl crate::transfer::receive::ReceiveProtocol for LanflareBackend {
+    fn protocol(&self) -> &'static str {
+        "localsend"
+    }
+
+    fn start(&self, cfg: &config::Config) -> Result<(), String> {
+        start_service(&TransferConfig::from_app(cfg))
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        stop_service()
+    }
+
+    fn state(&self) -> crate::transfer::receive::ServiceState {
+        state()
+    }
+
+    fn pending(&self) -> Vec<IncomingRequest> {
         pending_list()
     }
 
@@ -666,11 +684,11 @@ impl TransferBackend for LanflareBackend {
         respond(session_id, accept)
     }
 
-    fn active_transfers(&self) -> Vec<ActiveTransfer> {
+    fn active(&self) -> Vec<ActiveTransfer> {
         active_transfers()
     }
 
-    fn cancel_receive(&self, session_id: &str) -> Result<(), String> {
+    fn cancel(&self, session_id: &str) -> Result<(), String> {
         cancel_receive(session_id)
     }
 }
@@ -1118,6 +1136,7 @@ fn on_prepare_upload(
     let total_bytes = views.iter().map(|f| f.size).sum();
     let view = IncomingRequest {
         session_id: session_id.clone(),
+        protocol: "localsend".into(),
         sender_alias: sender_info.alias.clone(),
         sender_ip: sender_ip.to_string(),
         sender_model: sender_info.device_model.clone().unwrap_or_default(),
@@ -1441,6 +1460,7 @@ mod tests {
         drop(rx);
         let view = IncomingRequest {
             session_id: "gone80".into(),
+            protocol: "localsend".into(),
             sender_alias: "phone".into(),
             sender_ip: "192.168.1.2".into(),
             sender_model: String::new(),
@@ -1470,6 +1490,7 @@ mod tests {
         let (tx, mut rx) = oneshot::channel::<PrepareUploadDecision>();
         let view = IncomingRequest {
             session_id: "s1".into(),
+            protocol: "localsend".into(),
             sender_alias: "phone".into(),
             sender_ip: "192.168.1.2".into(),
             sender_model: String::new(),
@@ -1500,6 +1521,7 @@ mod tests {
         let (tx, mut rx) = oneshot::channel::<PrepareUploadDecision>();
         let view = IncomingRequest {
             session_id: "s2".into(),
+            protocol: "localsend".into(),
             sender_alias: "phone".into(),
             sender_ip: "192.168.1.2".into(),
             sender_model: String::new(),

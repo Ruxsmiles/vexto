@@ -52,12 +52,13 @@ impl Tool for Transfer {
     }
 
     fn status_line(&self) -> String {
-        if !config::load().enable_transfer {
+        let cfg = config::load();
+        if !cfg.enable_transfer {
             return t!("status.line.stopped").into_owned();
         }
-        match transfer::server::state() {
+        let mut line = match transfer::server::state() {
             transfer::server::ServiceState::Listening { port } => {
-                let preferred = transfer::TransferConfig::from_app(&config::load()).port;
+                let preferred = transfer::TransferConfig::from_app(&cfg).port;
                 let switched = if port != preferred {
                     t!("status.line.transferSwitched", port = preferred).into_owned()
                 } else {
@@ -78,19 +79,46 @@ impl Tool for Transfer {
             transfer::server::ServiceState::Stopped => {
                 t!("status.line.transferStopped").into_owned()
             }
+        };
+        if cfg.enable_huawei_share {
+            match transfer::huawei::state::state() {
+                transfer::receive::ServiceState::Listening { port } => {
+                    line.push_str(&t!("status.line.huaweiListening", port = port).into_owned());
+                }
+                transfer::receive::ServiceState::Failed(_) => {
+                    line.push_str(&t!("status.line.huaweiFailed").into_owned());
+                }
+                transfer::receive::ServiceState::Stopped => {}
+            }
         }
+        line
     }
 
     /// 服务没起来必须红；「已启用但没运行」黄（会话 52）。
     fn status_kind(&self) -> &'static str {
-        if !config::load().enable_transfer {
+        let cfg = config::load();
+        if !cfg.enable_transfer {
             return "ok";
         }
-        match transfer::server::state() {
-            transfer::server::ServiceState::Failed(_) => "error",
-            transfer::server::ServiceState::Stopped => "warn",
-            transfer::server::ServiceState::Listening { .. } => "ok",
+        let local_failed = matches!(
+            transfer::server::state(),
+            transfer::server::ServiceState::Failed(_)
+        );
+        let huawei_failed = cfg.enable_huawei_share
+            && matches!(
+                transfer::huawei::state::state(),
+                transfer::receive::ServiceState::Failed(_)
+            );
+        if local_failed || huawei_failed {
+            return "error";
         }
+        if matches!(
+            transfer::server::state(),
+            transfer::server::ServiceState::Stopped
+        ) {
+            return "warn";
+        }
+        "ok"
     }
 
     fn sections(&self) -> Vec<Section> {
@@ -141,6 +169,10 @@ impl Tool for Transfer {
                     )
                     .help("逗号分割的 IP 前缀")
                     .wide(),
+                    Field::group("huawei", "华为分享"),
+                    Field::switch("enable_huawei_share", "华为分享（接收）"),
+                    Field::number_unit("huawei_port", "华为分享端口", 0, 65535, "")
+                        .help("0 = 自动选择 38790–38819 内的端口；手机需开启「华为分享」且在同一局域网。"),
                     Field::buttons(&[
                         ("transfer_restart", "重启传输服务"),
                         ("transfer_open_dir", "打开接收目录"),
@@ -180,6 +212,8 @@ mod tests {
             "transfer_device_model",
             "transfer_peer_timeout_secs",
             "transfer_interface_whitelist",
+            "enable_huawei_share",
+            "huawei_port",
         ] {
             assert!(keys.contains(&k), "transfer schema 缺少 key：{k}");
         }
@@ -204,7 +238,7 @@ mod tests {
                 .count()
         };
         assert_eq!(count(0), 2);
-        assert_eq!(count(1), 1);
+        assert_eq!(count(1), 2);
     }
 
     /// 设备身份三项（类型 / 型号 / 保留时长）归入「设备」分组。

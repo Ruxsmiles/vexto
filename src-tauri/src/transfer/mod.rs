@@ -17,6 +17,9 @@
 pub mod backend;
 pub mod events;
 pub mod history;
+pub mod hub;
+pub mod huawei;
+pub mod receive;
 pub mod sanitize;
 pub mod send;
 pub mod server;
@@ -36,3 +39,7 @@ pub fn backend() -> &'static dyn backend::TransferBackend {
 /// LocalSend 协议端口：UDP 组播固定用这个端口；TCP 在不可用时由
 /// `server::pick_http_port` 自动降级到相邻端口（ADR-076）。
 pub const TRANSFER_PORT: u16 = 53317;
+
+/// 华为分享会话 id 前缀。进度快照按前缀分流：`server::emit` 不把
+/// `hw-` 会话记进 LocalSend 的传输列表。
+pub const HUAWEI_SESSION_PREFIX: &str = "hw-";

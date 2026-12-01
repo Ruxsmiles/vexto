@@ -1,4 +1,4 @@
-import { onBeforeUnmount, reactive, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef } from "vue";
 import { locale, t } from "../i18n/index.js";
 import { errText } from "../settings/utils.js";
 import { fmtBytes, fmtSpeed } from "./format.js";
@@ -37,6 +37,9 @@ export function useTransfer({ toast, setView, setSub }) {
   const alias = ref("—");
   const addr = ref("—");
   const autoSave = ref(false);
+  const hwEnabled = ref(false);
+  const hwState = ref(null);
+  const hwDevices = shallowRef([]);
 
   const pickPaths = ref([]);
   const pickSizes = ref([]);
@@ -100,6 +103,7 @@ export function useTransfer({ toast, setView, setSub }) {
       addr.value = t("main.localInfoFailed", { message: errText(e) });
     }
     await refreshAutoSave();
+    await refreshHuawei();
   }
 
   async function refreshAutoSave() {
@@ -131,7 +135,55 @@ export function useTransfer({ toast, setView, setSub }) {
     }
   }
 
-  // ── 选文件卡片（S4 · 会话 46） ──────────────────────────────────────
+  async function refreshHuawei() {
+    try {
+      const res = await invoke("get_tool_config", { toolId: "transfer" });
+      hwEnabled.value = !!(res && res.values && res.values.enable_huawei_share === true);
+    } catch {
+      hwEnabled.value = false;
+    }
+    try {
+      const states = (await invoke("transfer_protocol_states")) || [];
+      hwState.value = states.find((s) => s.protocol === "huawei") || null;
+    } catch {
+      hwState.value = null;
+    }
+    try {
+      hwDevices.value = (await invoke("transfer_huawei_devices")) || [];
+    } catch {
+      hwDevices.value = [];
+    }
+  }
+
+  const hwStateText = computed(() => {
+    if (!hwEnabled.value) return t("main.hwOff");
+    const s = hwState.value;
+    if (!s) return t("main.hwUnknown");
+    if (s.kind === "listening") return t("main.hwListening", { port: s.port });
+    if (s.kind === "failed") return t("main.hwFailed", { detail: s.detail || "" });
+    return t("main.hwStopped");
+  });
+
+  async function toggleHuawei() {
+    const on = !hwEnabled.value;
+    hwEnabled.value = on;
+    try {
+      const res = await invoke("save_tool_config", {
+        toolId: "transfer",
+        values: { enable_huawei_share: on },
+      });
+      if (!res || !res.ok) {
+        hwEnabled.value = !on;
+        notice((res && res.message) || t("main.saveFailed"), true);
+      } else {
+        notice(on ? t("main.hwOn") : t("main.hwOffToast"));
+      }
+    } catch (e) {
+      hwEnabled.value = !on;
+      notice(t("main.hwToggleFailed", { message: errText(e) }), true);
+    }
+    await refreshHuawei();
+  }
 
   async function refreshPickSizes() {
     const paths = pickPaths.value || [];
@@ -631,6 +683,7 @@ export function useTransfer({ toast, setView, setSub }) {
     if (sub === "receive") {
       await refreshPending();
       await refreshLocalInfo();
+      await refreshHuawei();
     } else if (sub === "history") {
       await hsLoad(1);
     } else if (sub === "send") {
@@ -661,6 +714,8 @@ export function useTransfer({ toast, setView, setSub }) {
             setSub("receive");
           } else if (e.type === "progress") {
             tpOnProgress(e.view);
+          } else if (e.type === "huawei_devices") {
+            hwDevices.value = e.devices || [];
           } else if (e.type === "notice") {
             notice(e.message, false);
           }
@@ -689,6 +744,7 @@ export function useTransfer({ toast, setView, setSub }) {
     await refreshPeers();
     await refreshPending();
     await refreshLocalInfo();
+    await refreshHuawei();
   }
 
   function dispose() {
@@ -716,6 +772,11 @@ export function useTransfer({ toast, setView, setSub }) {
     alias,
     addr,
     autoSave,
+    hwEnabled,
+    hwStateText,
+    hwDevices,
+    toggleHuawei,
+    refreshHuawei,
     pickPaths,
     pickSizes,
     dragActive,

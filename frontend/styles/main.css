@@ -1389,6 +1389,73 @@
   color: var(--text-secondary);
 }
 
+/* 接收页：华为分享（接收）卡片 */
+.rv-hw {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: min(520px, 100%);
+  padding: var(--sp-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-lg);
+  background: var(--bg-panel);
+}
+.rv-hw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.rv-hw-label {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: var(--ls-normal);
+}
+.rv-hw-state {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rv-hw-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.rv-hw-title {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+.rv-hw-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--bg-input);
+}
+.rv-hw-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+.rv-hw-ip {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rv-hw-empty,
+.rv-hw-hint {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-dim);
+}
+
 /* 开关（自绘，不用 checkbox） */
 .switch {
   position: relative;

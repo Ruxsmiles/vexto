@@ -49,6 +49,12 @@ sha2 = "0.10"
 # Rust 自签证书 rcgen），不引 openssl（03 §3.2 禁 CMake/NASM -sys，07-LICENSING）。
 lanflare-core = "0.5"
 lanflare-proto = "0.5"
+# 华为分享接收（clean-room 独立实现）：RSA-OAEP 换会话密钥 + AES-GCM 通道。
+# 全部纯 Rust，不引 openssl / CMake / NASM（03 §3.2、07-LICENSING）。
+rsa = "0.9"
+aes-gcm = "0.10"
+hmac = "0.12"
+sha1 = "0.10"
 # transfer/server.rs 自建一个 2 worker 的 tokio 运行时跑发现与 HTTP 服务，
 # 不占用 Tauri 的 async_runtime；lanflare-core 内部就是 tokio 生态。
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
