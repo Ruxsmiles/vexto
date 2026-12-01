@@ -6,10 +6,51 @@
 use aes::Aes256;
 use aes_gcm::aead::consts::U16;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes128Gcm, AesGcm, Nonce};
+use aes_gcm::{Aes128Gcm, Aes256Gcm, AesGcm, Nonce};
 
 /// 控制通道：AES-256-GCM + 16 字节 nonce（协议事实）。
 type Aes256Gcm16 = AesGcm<Aes256, U16>;
+
+/// module21 内层帧：AES-256-GCM + 12 字节 nonce（AAD 为空）。
+pub fn open_session(key: &[u8], nonce: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    if nonce.len() != 12 {
+        return Err(format!("module21 nonce 必须是 12 字节，实际 {}", nonce.len()));
+    }
+    let key = key.get(..32).ok_or("module21 密钥不足 32 字节")?;
+    let cipher = Aes256Gcm::new_from_slice(key)
+        .map_err(|e| format!("module21 初始化失败：{e}"))?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: ciphertext,
+                aad: &[],
+            },
+        )
+        .map_err(|_| "module21 解密失败".to_string())
+}
+
+pub fn seal_session(
+    key: &[u8],
+    nonce: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    if nonce.len() != 12 {
+        return Err(format!("module21 nonce 必须是 12 字节，实际 {}", nonce.len()));
+    }
+    let key = key.get(..32).ok_or("module21 密钥不足 32 字节")?;
+    let cipher = Aes256Gcm::new_from_slice(key)
+        .map_err(|e| format!("module21 初始化失败：{e}"))?;
+    cipher
+        .encrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: plaintext,
+                aad: &[],
+            },
+        )
+        .map_err(|e| format!("module21 加密失败：{e}"))
+}
 
 pub const DFILE_AAD: [u8; 64] = [b'A'; 64];
 

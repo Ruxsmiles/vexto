@@ -11,9 +11,11 @@
 // 这些接口只有单测调用。完成接线后删掉这一行，恢复按使用情况检查。
 #![allow(dead_code)]
 
+pub mod bytes;
 pub mod coap;
 pub mod control;
 pub mod crypto;
+pub mod dfile;
 pub mod discovery;
 pub mod identity;
 pub mod softbus;

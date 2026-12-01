@@ -191,6 +191,38 @@ pub fn set_active_status(session_id: &str, status: &str, message: Option<String>
     }
 }
 
+/// 只在会话仍处于 preparing/active 时更新终态，避免控制线程的 EOF
+/// 覆盖文件线程已经写入的 done/failed。
+pub fn set_active_status_if_running(
+    session_id: &str,
+    status: &str,
+    message: Option<String>,
+) {
+    let mut list = lock(&globals().active);
+    if let Some(item) = list.iter_mut().find(|item| item.session_id == session_id) {
+        if matches!(item.status.as_str(), "preparing" | "active") {
+            item.status = status.to_string();
+            if message.is_some() {
+                item.message = message;
+            }
+        }
+    }
+}
+
+pub fn active_status(session_id: &str) -> Option<String> {
+    lock(&globals().active)
+        .iter()
+        .find(|item| item.session_id == session_id)
+        .map(|item| item.status.clone())
+}
+
+pub fn set_active_files(session_id: &str, files: Vec<crate::transfer::backend::ActiveFile>) {
+    let mut list = lock(&globals().active);
+    if let Some(item) = list.iter_mut().find(|item| item.session_id == session_id) {
+        item.files = files;
+    }
+}
+
 pub fn set_active_progress(session_id: &str, bytes: u64, total: u64) {
     let mut list = lock(&globals().active);
     if let Some(item) = list.iter_mut().find(|item| item.session_id == session_id) {
@@ -233,6 +265,7 @@ pub fn start_service(cfg: &config::Config) -> Result<(), String> {
         alias: ctx.alias.clone(),
         tcp_port: port,
         auto_accept: cfg.transfer_auto_accept,
+        receive_dir: crate::transfer::server::resolve_receive_dir(cfg),
     });
 
     let udp_running = running.clone();

@@ -21,6 +21,8 @@ pub struct HwIdentity {
     pub device_id: String,
     /// envelope 头的 16 字节大写 ASCII 十六进制（HMAC 前 8 字节的 hex）。
     pub device_hash: [u8; 16],
+    /// MetaNode 的 64 位十六进制 ID（完整 HMAC-SHA256）。
+    pub meta_node_id: String,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -71,11 +73,13 @@ fn from_key(private: RsaPrivateKey) -> Result<HwIdentity, String> {
     let device_id = hex_upper(&mac[..6]);
     let mut device_hash = [0u8; 16];
     device_hash.copy_from_slice(hex_upper(&mac[..8]).as_bytes());
+    let meta_node_id = hex_upper(&mac);
     Ok(HwIdentity {
         private,
         pub_spki_der,
         device_id,
         device_hash,
+        meta_node_id,
     })
 }
 

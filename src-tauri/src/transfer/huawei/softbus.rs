@@ -37,15 +37,21 @@ impl Header {
     }
 
     pub fn decode(buf: &[u8]) -> Result<Self, String> {
+        let header = Self::decode_any(buf)?;
+        if header.magic != MAGIC {
+            return Err(format!("SoftBus magic 不符：0x{:08X}", header.magic));
+        }
+        Ok(header)
+    }
+
+    /// MetaNode / 端点帧的内层头使用 0xFFFF00xx，不是 BABEFACE；
+    /// 这里只解析字段，不校验 magic。
+    pub fn decode_any(buf: &[u8]) -> Result<Self, String> {
         if buf.len() < HEADER_LEN {
             return Err("SoftBus 头不足 24 字节".to_string());
         }
-        let magic = u32::from_le_bytes(buf[0..4].try_into().unwrap());
-        if magic != MAGIC {
-            return Err(format!("SoftBus magic 不符：0x{magic:08X}"));
-        }
         Ok(Self {
-            magic,
+            magic: u32::from_le_bytes(buf[0..4].try_into().unwrap()),
             module: u32::from_le_bytes(buf[4..8].try_into().unwrap()),
             seq: u64::from_le_bytes(buf[8..16].try_into().unwrap()),
             flags: u32::from_le_bytes(buf[16..20].try_into().unwrap()),

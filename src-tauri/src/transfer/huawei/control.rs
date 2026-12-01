@@ -6,11 +6,14 @@
 //! 手机 M9 mode2 offer → PC 确认卡 → user_confirm；随后 cmd4/5、cmd10/10。
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::Ordering;
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use rsa::pkcs8::DecodePublicKey;
 use rsa::rand_core::{OsRng, RngCore};
 use rsa::RsaPublicKey;
@@ -20,7 +23,7 @@ use uuid::Uuid;
 use crate::transfer::backend::{ActiveFile, ActiveTransfer, IncomingFile, IncomingRequest};
 use crate::transfer::events::{emit, ProgressView, TransferEvent};
 
-use super::crypto;
+use super::{bytes, crypto, dfile};
 use super::identity::HwIdentity;
 use super::softbus::{self, Header};
 use super::state;
@@ -30,13 +33,14 @@ pub const MAX_FRAME_BYTES: u32 = 2 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(8);
 const AUTH_DEADLINE: Duration = Duration::from_secs(24);
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(45);
-const SESSION_TIMEOUT: Duration = Duration::from_secs(90);
+const SESSION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 pub struct ControlCtx {
     pub identity: Arc<HwIdentity>,
     pub alias: String,
     pub tcp_port: u16,
     pub auto_accept: bool,
+    pub receive_dir: PathBuf,
 }
 
 /// 一次 offer 的结构（TLV tag 按协议事实）。
@@ -195,7 +199,7 @@ fn mode2_body(nonce: &[u8; 16], ciphertext: &[u8]) -> Vec<u8> {
     body
 }
 
-fn open_mode2(body: &[u8], session_key: &[u8; 32]) -> Result<Vec<u8>, String> {
+pub(crate) fn open_mode2(body: &[u8], session_key: &[u8; 32]) -> Result<Vec<u8>, String> {
     let mut pos = 0usize;
     let tag = tlv::read_varint(body, &mut pos)?;
     let len = tlv::read_varint(body, &mut pos)? as usize;
@@ -229,7 +233,24 @@ fn send_control(
     Ok(())
 }
 
-fn split_command(plain: &[u8]) -> Result<(u64, Vec<Tlv>), String> {
+/// 供 bytes 通道组装 previewOK 的内层 M9 mode2 envelope。
+pub(crate) fn build_mode2_envelope(
+    device_hash: &[u8; 16],
+    session_key: &[u8; 32],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut rng = OsRng;
+    let mut nonce = [0u8; 16];
+    rng.fill_bytes(&mut nonce);
+    let ciphertext = crypto::seal_control(session_key, &nonce, plaintext)?;
+    Ok(build_envelope(
+        device_hash,
+        2,
+        &mode2_body(&nonce, &ciphertext),
+    ))
+}
+
+pub(crate) fn split_command(plain: &[u8]) -> Result<(u64, Vec<Tlv>), String> {
     let outer = tlv::parse(plain)?;
     let command = outer.first().ok_or("控制命令为空")?;
     let fields = tlv::parse(&command.value)?;
@@ -249,6 +270,285 @@ fn is_peer_cancel(fields: &[Tlv]) -> bool {
                 .to_ascii_lowercase()
                 .contains("cancel")
     })
+}
+
+// ---------- module21：MetaNode / 端点协商 ----------
+
+struct MediaCtx {
+    session_id: String,
+    peer_name: String,
+    peer_ip: IpAddr,
+    local_ip: IpAddr,
+    session_key: [u8; 32],
+    device_id: String,
+    device_hash: [u8; 16],
+    receive_dir: PathBuf,
+    control_port: u16,
+    cancelled: Arc<AtomicBool>,
+}
+
+fn trim_nul_bytes(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == 0 {
+        end -= 1;
+    }
+    &bytes[..end]
+}
+
+fn open_m21(payload: &[u8], session_key: &[u8; 32]) -> Result<(Header, Vec<u8>), String> {
+    if payload.len() < softbus::HEADER_LEN + 12 + 16 {
+        return Err("module21 帧过短".to_string());
+    }
+    let inner = Header::decode_any(&payload[..softbus::HEADER_LEN])?;
+    let end = softbus::HEADER_LEN
+        .checked_add(inner.len as usize)
+        .ok_or("module21 长度溢出")?;
+    if end > payload.len() {
+        return Err("module21 内层帧被截断".to_string());
+    }
+    let nonce = &payload[softbus::HEADER_LEN..softbus::HEADER_LEN + 12];
+    let ciphertext = &payload[softbus::HEADER_LEN + 12..end];
+    let plain = crypto::open_session(session_key, nonce, ciphertext)?;
+    Ok((inner, plain))
+}
+
+fn build_m21(
+    session_key: &[u8; 32],
+    magic: u32,
+    module: u32,
+    flags: u32,
+    plain: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut rng = OsRng;
+    let mut nonce = [0u8; 12];
+    rng.fill_bytes(&mut nonce);
+    let ciphertext = crypto::seal_session(session_key, &nonce, plain)?;
+    let inner_len = 12 + ciphertext.len();
+    let inner = Header {
+        magic,
+        module,
+        seq: 0,
+        flags,
+        len: inner_len as u32,
+    };
+    let mut body = Vec::with_capacity(softbus::HEADER_LEN + inner_len);
+    body.extend_from_slice(&inner.encode());
+    body.extend_from_slice(&nonce);
+    body.extend_from_slice(&ciphertext);
+    let outer = Header::new(21, 0, 0, body.len() as u32);
+    let mut out = Vec::with_capacity(softbus::HEADER_LEN + body.len());
+    out.extend_from_slice(&outer.encode());
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+fn send_m21(
+    stream: &mut TcpStream,
+    seq: &mut u64,
+    session_key: &[u8; 32],
+    magic: u32,
+    module: u32,
+    flags: u32,
+    plain: &[u8],
+) -> Result<(), String> {
+    // `build_m21` 已经包含外层 24B SoftBus 头，不能再走 write_frame 包一层。
+    let bytes = build_m21(session_key, magic, module, flags, plain)?;
+    let _ = seq;
+    stream
+        .write_all(&bytes)
+        .map_err(|e| format!("写入 module21 帧失败：{e}"))
+}
+
+fn bind_endpoint(control_port: u16) -> Result<(TcpListener, u16), String> {
+    for port in 38790..=38819 {
+        if port == control_port {
+            continue;
+        }
+        if let Ok(listener) = TcpListener::bind(("0.0.0.0", port)) {
+            return Ok((listener, port));
+        }
+    }
+    let listener = TcpListener::bind(("0.0.0.0", 0))
+        .map_err(|e| format!("端点端口绑定失败：{e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("读取端点端口失败：{e}"))?
+        .port();
+    Ok((listener, port))
+}
+
+fn spawn_endpoint<F>(listener: TcpListener, expected: IpAddr, handler: F)
+where
+    F: FnOnce(TcpStream) + Send + 'static,
+{
+    let _ = std::thread::Builder::new()
+        .name("vexto-huawei-endpoint".to_string())
+        .spawn(move || {
+            let _ = listener.set_nonblocking(true);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        if peer.ip() != expected {
+                            drop(stream);
+                            continue;
+                        }
+                        let _ = stream.set_nonblocking(false);
+                        handler(stream);
+                        return;
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+}
+
+fn handle_meta_info(
+    stream: &mut TcpStream,
+    seq: &mut u64,
+    session_key: &[u8; 32],
+    plain: &[u8],
+    ctx: &ControlCtx,
+) -> Result<(), String> {
+    let value: Value = serde_json::from_slice(trim_nul_bytes(plain))
+        .map_err(|e| format!("MetaNode JSON 解析失败：{e}"))?;
+    crate::dlog::dlog(&format!(
+        "huawei: MetaNode info {} type={}",
+        value
+            .get("DEVICE_NAME")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        value
+            .get("DEVICE_TYPE_ID")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    ));
+    let our_meta = format!(
+        "{}\0",
+        json!({
+            "DEVICE_NAME": ctx.alias,
+            "DEVICE_TYPE_ID": 12,
+            "META_NODE_ID": ctx.identity.meta_node_id,
+            "FLAG": 100,
+        })
+    );
+    send_m21(
+        stream,
+        seq,
+        session_key,
+        0xFFFF0002,
+        5,
+        0,
+        our_meta.as_bytes(),
+    )?;
+    send_m21(
+        stream,
+        seq,
+        session_key,
+        0xFFFF0008,
+        5,
+        0,
+        b"META_DEVICE_INFO_ACK\0",
+    )
+}
+
+fn handle_byte_endpoint(
+    stream: &mut TcpStream,
+    seq: &mut u64,
+    session_key: &[u8; 32],
+    plain: &[u8],
+    media: &MediaCtx,
+) -> Result<(), String> {
+    let _value: Value = serde_json::from_slice(trim_nul_bytes(plain))
+        .map_err(|e| format!("module16 JSON 解析失败：{e}"))?;
+    let (listener, port) = bind_endpoint(media.control_port)?;
+    let key = media.session_key;
+    let device_id = media.device_id.clone();
+    let device_hash = media.device_hash;
+    let peer_ip = media.peer_ip;
+    spawn_endpoint(listener, peer_ip, move |s| {
+        if let Err(e) = bytes::receive_byte_channel(s, key, device_id, device_hash) {
+            crate::dlog::dlog(&format!("huawei: bytes 通道结束：{e}"));
+        }
+    });
+    let reply = format!(
+        "{}\0",
+        json!({
+            "CODE": 3,
+            "P2P_IP": media.local_ip.to_string(),
+            "P2P_PORT": port,
+            "PROTOCOL_TYPE": 4,
+        })
+    );
+    send_m21(
+        stream,
+        seq,
+        session_key,
+        0xFFFF0004,
+        16,
+        1,
+        reply.as_bytes(),
+    )
+}
+
+fn handle_file_endpoint(
+    stream: &mut TcpStream,
+    seq: &mut u64,
+    session_key: &[u8; 32],
+    plain: &[u8],
+    media: &MediaCtx,
+) -> Result<(), String> {
+    let value: Value = serde_json::from_slice(trim_nul_bytes(plain))
+        .map_err(|e| format!("module17 JSON 解析失败：{e}"))?;
+    let key_text = value
+        .get("SESSION_KEY")
+        .and_then(Value::as_str)
+        .ok_or("module17 缺少 SESSION_KEY")?;
+    let raw = STANDARD
+        .decode(key_text)
+        .map_err(|e| format!("file_key base64 解码失败：{e}"))?;
+    let file_key: [u8; 32] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| format!("file_key 长度不是 32：{}", raw.len()))?;
+
+    let (listener, port) = bind_endpoint(media.control_port)?;
+    let ctx = dfile::FileSessionCtx {
+        session_id: media.session_id.clone(),
+        peer: media.peer_name.clone(),
+        dir: media.receive_dir.clone(),
+        cancelled: media.cancelled.clone(),
+    };
+    let peer_ip = media.peer_ip;
+    spawn_endpoint(listener, peer_ip, move |s| {
+        if let Err(e) = dfile::receive_file_channel(s, file_key, ctx) {
+            crate::dlog::dlog(&format!("huawei: 文件通道结束：{e}"));
+        }
+    });
+    let reply = format!(
+        "{}\0",
+        json!({
+            "MY_CHANNEL_ID": 1,
+            "P2P_PORT": port,
+            "MY_IP": media.local_ip.to_string(),
+            "CODE": 1538,
+            "STREAM_TYPE": 255,
+            "BUSINESS_TYPE": 3,
+            "API_VERSION": 0,
+        })
+    );
+    send_m21(
+        stream,
+        seq,
+        session_key,
+        0xFFFF0004,
+        17,
+        1,
+        reply.as_bytes(),
+    )
 }
 
 // ---------- offer / 预览 ----------
@@ -450,6 +750,8 @@ impl Drop for SessionGuard {
 }
 
 enum End {
+    /// 文件线程已经把会话写成 done/failed/cancelled，控制通道正常收尾。
+    Finished,
     Cancelled,
     Failed(String),
 }
@@ -662,8 +964,21 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
     });
     emit_progress(&session_id, "preparing", 0, total, None);
 
-    // 7) 控制命令循环：cmd4/5、cmd10/10，其余记日志忽略。
+    // 7) 控制命令循环：cmd4/5、cmd10/10、module21 的 MetaNode / 端点协商。
     let local_ip = stream.local_addr().map(|addr| addr.ip()).unwrap_or_else(|_| peer.ip());
+    let media = MediaCtx {
+        session_id: session_id.clone(),
+        peer_name: view.sender_alias.clone(),
+        peer_ip: peer.ip(),
+        local_ip,
+        session_key,
+        device_id: ctx.identity.device_id.clone(),
+        device_hash,
+        receive_dir: ctx.receive_dir.clone(),
+        control_port: ctx.tcp_port,
+        cancelled: cancelled.clone(),
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let session_deadline = Instant::now() + SESSION_TIMEOUT;
     let mut saw_cmd10 = false;
     let end = loop {
@@ -686,8 +1001,65 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
         }
         let (header, payload) = match read_frame(&mut stream, MAX_FRAME_BYTES) {
             Ok(frame) => frame,
-            Err(e) => break End::Failed(e),
+            Err(e) => {
+                // 文件线程是独立线程；它写完会改 active 状态。控制通道的空闲
+                // 超时不应打断正在进行的文件传输。
+                let status = state::active_status(&session_id);
+                if matches!(status.as_deref(), Some("done" | "failed" | "cancelled")) {
+                    break End::Finished;
+                }
+                let timed_out = e.contains("timed out") || e.contains("10060");
+                if timed_out && Instant::now() < session_deadline {
+                    continue;
+                }
+                break End::Failed(e);
+            }
         };
+        if header.module == 21 {
+            match open_m21(&payload, &session_key) {
+                Ok((inner, plain)) => {
+                    let result = match (inner.magic, inner.module) {
+                        (0xFFFF0002, 5) => handle_meta_info(
+                            &mut stream,
+                            &mut seq,
+                            &session_key,
+                            &plain,
+                            ctx.as_ref(),
+                        ),
+                        (0xFFFF0008, 5) => Ok(()),
+                        (0xFFFF0004, 16) => handle_byte_endpoint(
+                            &mut stream,
+                            &mut seq,
+                            &session_key,
+                            &plain,
+                            &media,
+                        ),
+                        (0xFFFF0004, 17) => handle_file_endpoint(
+                            &mut stream,
+                            &mut seq,
+                            &session_key,
+                            &plain,
+                            &media,
+                        ),
+                        (magic, module) => {
+                            crate::dlog::dlog(&format!(
+                                "huawei: {session_id} 忽略 module21 magic=0x{magic:08X} module={module}"
+                            ));
+                            Ok(())
+                        }
+                    };
+                    if let Err(e) = result {
+                        break End::Failed(e);
+                    }
+                }
+                Err(e) => {
+                    crate::dlog::dlog(&format!(
+                        "huawei: {session_id} module21 解析失败：{e}"
+                    ));
+                }
+            }
+            continue;
+        }
         if header.module != 9 {
             crate::dlog::dlog(&format!(
                 "huawei: {session_id} 忽略 module {} 帧",
@@ -775,12 +1147,13 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
     };
 
     match end {
+        End::Finished => {}
         End::Cancelled => {
-            state::set_active_status(&session_id, "cancelled", None);
+            state::set_active_status_if_running(&session_id, "cancelled", None);
             emit_progress(&session_id, "cancelled", 0, total, None);
         }
         End::Failed(message) => {
-            state::set_active_status(&session_id, "failed", Some(message.clone()));
+            state::set_active_status_if_running(&session_id, "failed", Some(message.clone()));
             emit_progress(&session_id, "failed", 0, total, Some(message));
         }
     }
