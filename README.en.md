@@ -6,11 +6,11 @@
 
 <hr />
 
-A lightweight Windows tray toolbox that combines select-to-translate, screenshot OCR, downloads and LAN file transfer in one process.
+A lightweight Windows tray toolbox that combines select-to-translate, screenshot OCR, downloads, LAN file transfer and clipboard in one process.
 
 [简体中文](README.md) · [English](README.en.md) · [Download Releases](https://github.com/Ruxsmiles/vexto/releases) · [Feedback Issues](https://github.com/Ruxsmiles/vexto/issues)
 
-![version](https://img.shields.io/badge/version-0.5.5-blue?style=flat-square)
+![version](https://img.shields.io/badge/version-0.6.0-blue?style=flat-square)
 ![platform](https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?style=flat-square)
@@ -29,6 +29,7 @@ A lightweight Windows tray toolbox that combines select-to-translate, screenshot
 | Downloads | HTTPS / BT / magnet downloads through an aria2c sidecar that exits when idle |
 | Browser takeover | With [Vexto Connect](https://github.com/Ruxsmiles/vexto-connect) installed, downloads from Edge / Chrome / Firefox and Chromium-based browsers can be handed to Vexto |
 | LAN transfer | Interoperates with official LocalSend: receive / send / history / verification |
+| Clipboard | Records local clipboard text (300 entries / 2 MiB by default) with search, copy and inline translation; password-manager exclusions are respected; stays on this PC |
 | UI language | Simplified Chinese / English / 日本語 / 한국어 / Español; follows the system by default and switches instantly in Settings |
 | Appearance | Light / Dark / Follow system, six accent colors plus a color picker |
 
@@ -44,9 +45,9 @@ A lightweight Windows tray toolbox that combines select-to-translate, screenshot
 
 ## Installation
 
-Run [Vexto_0.5.5_x64-setup.exe](https://github.com/Ruxsmiles/vexto/releases/download/v0.5.5/Vexto_0.5.5_x64-setup.exe). The installer installs per-user (`%LOCALAPPDATA%`) and **lets you choose a custom install path**; administrator rights are not required.
+Run [Vexto_0.6.0_x64-setup.exe](https://github.com/Ruxsmiles/vexto/releases/download/v0.6.0/Vexto_0.6.0_x64-setup.exe). The installer installs per-user (`%LOCALAPPDATA%`) and **lets you choose a custom install path**; administrator rights are not required.
 
-The current installer is **21.43 MiB** (includes the PaddleOCR model, LZMA-compressed); the installed program directory is about 42 MB.
+The current installer is **21.44 MiB** (includes the PaddleOCR model, LZMA-compressed); the installed program directory is about 42 MB.
 
 > Starting with 0.5.0, the installer/program publisher is **Ruxsmiles**. When upgrading from 0.4.0 or earlier, confirm the install directory in the installer; a custom path from the old version is not carried over automatically.
 
@@ -80,7 +81,8 @@ Settings → About → Update can check for new versions and install them direct
 1. Right-click the tray icon → Settings.
 2. Translation uses “Microsoft Translator” by default; add and select Baidu / Youdao / OpenAI-compatible engines in Service management when needed.
 3. Select-to-translate: press `Ctrl+Alt+T`; region capture: press `Ctrl+Alt+A` and drag a region.
-4. Translate, screenshot, download and transfer are all enabled by default; turn any of them off in Settings → General → Tools and its hotkeys and tray entries stop working.
+4. Translate, screenshot, download, transfer and clipboard are all enabled by default; turn any of them off in Settings → General → Tools and its hotkeys and tray entries stop working.
+5. Clipboard: open Toolbox → Clipboard to browse recently copied text, search, copy or translate inline. Cross-device text from input methods such as WeChat is recorded as soon as it reaches the Windows clipboard.
 
 ## Hotkeys
 
@@ -91,6 +93,7 @@ Settings → About → Update can check for new versions and install them direct
 | Screenshot OCR translation | `Ctrl+Alt+S` |
 | Region capture | `Ctrl+Alt+A` |
 | Fullscreen capture | `Ctrl+PrintScreen` |
+| Open toolbox | `Ctrl+Alt+V` |
 | Download | `Ctrl+Alt+D` |
 
 All can be changed in Settings → General → Shortcuts; PrintScreen combinations may be occupied by the system or other software, and a registration failure is reported when saving.
@@ -107,7 +110,7 @@ Reference values from the Windows Task Manager “Memory” column; actual numbe
 | Settings window open | about 6–7 MB | about 87 MB | about 93 MB |
 | Window closed (lite mode on) | about 1–2 MB | 0 | about 1–2 MB |
 | Window closed (lite mode off) | about 6–7 MB | about 87 MB (suspended) | about 93 MB |
-| Installer | — | — | **21.43 MiB** |
+| Installer | — | — | **21.44 MiB** |
 
 Task Manager groups WebView2 child processes under “WebView2 manager”, separate from the main process. With “Lite mode” enabled, closing a window releases WebView2 (lower memory, slightly slower next open); with it disabled, windows are kept suspended for faster reopening.
 
@@ -119,6 +122,7 @@ Task Manager groups WebView2 child processes under “WebView2 manager”, separ
 - In-app updates close the program and install in place, preserving configuration; you can also exit and run a new installer manually.
 - The installer does not configure the firewall automatically.
 - Screenshots treat the virtual screen as one image; multi-monitor setups are captured as a single desktop.
+- Clipboard history records text only; images / rich text are not stored. History is a local JSON file with 300 entries / 2 MiB by default.
 
 ## Upgrade
 

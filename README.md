@@ -6,11 +6,11 @@
 
 <hr />
 
-一个 Windows 常驻托盘的轻量工具箱，把划词翻译、截图、下载、局域网传文件合进一个进程。
+一个 Windows 常驻托盘的轻量工具箱，把划词翻译、截图、下载、局域网传文件、剪贴板合进一个进程。
 
 [简体中文](README.md) · [English](README.en.md) · [下载 Releases](https://github.com/Ruxsmiles/vexto/releases) · [反馈 Issues](https://github.com/Ruxsmiles/vexto/issues)
 
-![version](https://img.shields.io/badge/version-0.5.5-blue?style=flat-square)
+![version](https://img.shields.io/badge/version-0.6.0-blue?style=flat-square)
 ![platform](https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?style=flat-square)
@@ -29,6 +29,7 @@
 | 下载 | HTTPS / BT / magnet 下载，aria2c sidecar，空闲自动退出 |
 | 浏览器接管 | 安装 [Vexto Connect](https://github.com/Ruxsmiles/vexto-connect) 后，Edge / Chrome / Firefox 与国内 Chromium 套壳浏览器的下载可交给 Vexto |
 | 局域网传文件 | 与官方 LocalSend 互通，接收 / 发送 / 历史 / 校验 |
+| 剪贴板 | 记录本机剪贴板文本（默认 300 条 / 2 MiB），可搜索、复制、就地翻译；默认跳过密码管理器标记的内容；只保存在本机 |
 | 界面语言 | 简体中文 / English / 日本語 / 한국어 / Español，默认跟随系统，设置里即时切换 |
 | 外观 | 明亮 / 暗色 / 跟随系统，六种主色调 + 取色器 |
 
@@ -44,9 +45,9 @@
 
 ## 安装
 
-运行 [Vexto_0.5.5_x64-setup.exe](https://github.com/Ruxsmiles/vexto/releases/download/v0.5.5/Vexto_0.5.5_x64-setup.exe)。安装器按当前用户安装（`%LOCALAPPDATA%`），**可以选择自定义安装路径**，不需要管理员权限。
+运行 [Vexto_0.6.0_x64-setup.exe](https://github.com/Ruxsmiles/vexto/releases/download/v0.6.0/Vexto_0.6.0_x64-setup.exe)。安装器按当前用户安装（`%LOCALAPPDATA%`），**可以选择自定义安装路径**，不需要管理员权限。
 
-当前安装包 **21.43 MiB**（含 PaddleOCR 模型，LZMA 压缩后）；安装后程序目录约 42 MB。
+当前安装包 **21.44 MiB**（含 PaddleOCR 模型，LZMA 压缩后）；安装后程序目录约 42 MB。
 
 > 0.5.0 起安装包/程序的发布者改为 **Ruxsmiles**。从 0.4.0 或更早版本覆盖安装时，请在安装器中确认安装目录为原路径；旧版自定义安装路径不会自动带回。
 
@@ -80,7 +81,8 @@ Vexto 本身不直接注入浏览器。要让网页下载进入 Vexto，需要�
 1. 托盘图标右键 → 设置。
 2. 翻译默认使用「微软翻译」；需要百度 / 有道 / OpenAI 兼容时再在「服务管理」里添加并选中。
 3. 划词翻译：选中文字按 `Ctrl+Alt+T`；区域截图：按 `Ctrl+Alt+A` 框选。
-4. 翻译 / 截图 / 下载 / 互传四个工具默认都已启用；不需要时在设置 → 常规 → 工具管理里关闭，停用后对应热键与托盘入口一并失效。
+4. 翻译 / 截图 / 下载 / 互传 / 剪贴板五个工具默认都已启用；不需要时在设置 → 常规 → 工具管理里关闭，停用后对应热键与托盘入口一并失效。
+5. 剪贴板：在工具箱 → 剪贴板查看最近复制的文本，可搜索、复制、就地翻译；微信输入法等跨设备共享只要进入 Windows 剪贴板，就会自动记录。
 
 ## 热键
 
@@ -91,6 +93,7 @@ Vexto 本身不直接注入浏览器。要让网页下载进入 Vexto，需要�
 | 截图 OCR 翻译 | `Ctrl+Alt+S` |
 | 区域截图 | `Ctrl+Alt+A` |
 | 全屏截图 | `Ctrl+PrintScreen` |
+| 打开工具箱 | `Ctrl+Alt+V` |
 | 下载 | `Ctrl+Alt+D` |
 
 全部可在「设置 → 常规 → 快捷键」统一修改；PrintScreen 组合可能被系统或其他软件占用，保存时会提示注册失败。
@@ -107,7 +110,7 @@ Vexto 本身不直接注入浏览器。要让网页下载进入 Vexto，需要�
 | 打开设置页 | 约 6–7 MB | 约 87 MB | 约 93 MB |
 | 关闭窗口（轻量模式开） | 约 1–2 MB | 0 | 约 1–2 MB |
 | 关闭窗口（轻量模式关） | 约 6–7 MB | 约 87 MB（挂起） | 约 93 MB |
-| 安装包 | — | — | **21.43 MiB** |
+| 安装包 | — | — | **21.44 MiB** |
 
 任务管理器会把 WebView2 子进程归入「WebView2 管理器」组，主程序与它分开显示。开启「轻量模式」后，关闭窗口会释放 WebView2，内存更低，下次打开稍慢；不开启时窗口会挂起复用，再次打开更快。
 
@@ -119,6 +122,7 @@ Vexto 本身不直接注入浏览器。要让网页下载进入 Vexto，需要�
 - 应用内更新会关闭程序后原地覆盖安装，配置保留；也可以退出后手动运行新的安装包覆盖安装。
 - 安装器不自动配置防火墙。
 - 截图按虚拟屏幕处理，多显示器时是一整张。
+- 剪贴板只记录文本，图片 / 富文本不记录；历史保存在本机 JSON，默认 300 条 / 2 MiB。
 
 ## 升级
 

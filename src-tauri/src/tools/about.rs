@@ -88,6 +88,11 @@ pub fn info() -> AboutInfo {
                 title: t!("about.feature.transfer.title").into_owned(),
                 desc: t!("about.feature.transfer.desc").into_owned(),
             },
+            AboutFeature {
+                icon: "clipboard",
+                title: t!("about.feature.clipboard.title").into_owned(),
+                desc: t!("about.feature.clipboard.desc").into_owned(),
+            },
         ],
         links: vec![
             AboutLink {
@@ -136,6 +141,11 @@ pub fn info() -> AboutInfo {
             AboutComponent {
                 name: "reqwest".to_string(),
                 version: "0.13",
+                license: "MIT / Apache-2.0",
+            },
+            AboutComponent {
+                name: "arboard".to_string(),
+                version: "3",
                 license: "MIT / Apache-2.0",
             },
         ],
