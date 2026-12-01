@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -54,6 +54,9 @@ struct Globals {
 }
 
 static GLOBALS: OnceLock<Globals> = OnceLock::new();
+
+/// 认证前的 TCP 连接也算并发：最多 3 个会话线程。
+static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 fn globals() -> &'static Globals {
     GLOBALS.get_or_init(|| Globals {
@@ -311,6 +314,13 @@ pub fn stop_service() -> Result<(), String> {
     lock(&globals().devices).clear();
     lock(&globals().active).clear();
     lock(&globals().pending).clear();
+    // 停用工具 / 退出时让进行中的会话尽快收尾（控制线程与文件线程都会看这个标志）。
+    {
+        let sessions = lock(&globals().sessions);
+        for cancelled in sessions.values() {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    }
     lock(&globals().sessions).clear();
     *lock(&globals().state) = ServiceState::Stopped;
     Ok(())
@@ -353,6 +363,12 @@ fn run_tcp(listener: TcpListener, running: Arc<AtomicBool>, ctx: Arc<control::Co
                     drop(stream);
                     continue;
                 }
+                if ACTIVE_CONNECTIONS.fetch_add(1, Ordering::SeqCst) >= 3 {
+                    ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+                    crate::dlog::dlog(&format!("huawei: 并发连接已达上限，拒绝 {peer}"));
+                    drop(stream);
+                    continue;
+                }
                 let ctx = ctx.clone();
                 let spawned = thread::Builder::new()
                     .name("vexto-huawei-session".to_string())
@@ -360,8 +376,10 @@ fn run_tcp(listener: TcpListener, running: Arc<AtomicBool>, ctx: Arc<control::Co
                         if let Err(e) = control::handle(stream, peer, ctx) {
                             crate::dlog::dlog(&format!("huawei: 会话 {peer} 结束：{e}"));
                         }
+                        ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
                     });
                 if let Err(e) = spawned {
+                    ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
                     crate::dlog::dlog(&format!("huawei: 会话线程启动失败：{e}"));
                 }
             }

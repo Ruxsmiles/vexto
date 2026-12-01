@@ -978,7 +978,7 @@ pub fn handle(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ControlCtx>) -> 
         control_port: ctx.tcp_port,
         cancelled: cancelled.clone(),
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let session_deadline = Instant::now() + SESSION_TIMEOUT;
     let mut saw_cmd10 = false;
     let end = loop {

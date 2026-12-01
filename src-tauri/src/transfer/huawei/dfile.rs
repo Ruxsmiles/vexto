@@ -14,7 +14,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rsa::rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
@@ -40,6 +40,7 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_FRAME_READ: usize = 4096;
 const FILE_TIMEOUT: Duration = Duration::from_secs(90);
+const FILE_READ_POLL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -172,6 +173,9 @@ pub fn parse_file_header(payload: &[u8]) -> Result<Vec<FileEntry>, String> {
         return Err("DFile 文件头过短".to_string());
     }
     let count = u16::from_be_bytes([payload[0], payload[1]]) as usize;
+    if count == 0 {
+        return Err("文件数量为 0".to_string());
+    }
     if count > MAX_FILES {
         return Err(format!("文件数量超限：{count}"));
     }
@@ -342,7 +346,7 @@ pub fn receive_file_channel(
     ctx: FileSessionCtx,
 ) -> Result<(), String> {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(FILE_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(FILE_READ_POLL));
     let _ = stream.set_write_timeout(Some(FILE_TIMEOUT));
     let result = run_file_channel(&mut stream, &file_key, &ctx);
     if let Err(error) = &result {
@@ -369,12 +373,28 @@ fn run_file_channel(
     let mut received_total = 0u64;
     let mut session = 0u16;
     let mut transaction = 0u16;
+    let mut last_progress = Instant::now();
 
     loop {
         if ctx.cancelled.load(Ordering::Relaxed) {
             return Err("接收已取消".to_string());
         }
-        let frame = read_frame(stream)?;
+        let frame = match read_frame(stream) {
+            Ok(frame) => {
+                last_progress = Instant::now();
+                frame
+            }
+            Err(error) => {
+                if ctx.cancelled.load(Ordering::Relaxed) {
+                    return Err("接收已取消".to_string());
+                }
+                let timed_out = error.contains("timed out") || error.contains("10060");
+                if timed_out && last_progress.elapsed() < FILE_TIMEOUT {
+                    continue;
+                }
+                return Err(error);
+            }
+        };
         match frame.kind {
             KIND_SETTINGS => {
                 let plain = crypto::open_dfile(file_key, &frame.payload)?;
