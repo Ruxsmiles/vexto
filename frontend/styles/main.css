@@ -815,6 +815,13 @@
   letter-spacing: var(--ls-normal);
   color: var(--text-primary);
 }
+.tp-proto {
+  margin-left: var(--sp-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent);
+  vertical-align: middle;
+}
 .tp-sub {
   margin-top: var(--sp-2);
   font-size: var(--fs-md);
@@ -1563,6 +1570,10 @@
   font-size: var(--fs-xs);
 }
 .cf-ip:hover { color: var(--accent); border-color: var(--accent); }
+.cf-proto {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 
 .cf-prompt {
   font-size: var(--fs-md);

@@ -53,6 +53,9 @@ lanflare-proto = "0.5"
 # 全部纯 Rust，不引 openssl / CMake / NASM（03 §3.2、07-LICENSING）。
 rsa = "0.9"
 aes-gcm = "0.10"
+# 控制通道用 16B nonce 的 AES-256-GCM（AesGcm<Aes256, U16>），aes 是 aes-gcm 的
+# 既有依赖，这里只提升为直接依赖。
+aes = "0.8"
 hmac = "0.12"
 sha1 = "0.10"
 # transfer/server.rs 自建一个 2 worker 的 tokio 运行时跑发现与 HTTP 服务，

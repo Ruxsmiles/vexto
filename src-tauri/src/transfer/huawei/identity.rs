@@ -19,7 +19,8 @@ pub struct HwIdentity {
     pub(crate) private: RsaPrivateKey,
     pub pub_spki_der: Vec<u8>,
     pub device_id: String,
-    pub device_hash: [u8; 8],
+    /// envelope 头的 16 字节大写 ASCII 十六进制（HMAC 前 8 字节的 hex）。
+    pub device_hash: [u8; 16],
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -68,8 +69,8 @@ fn from_key(private: RsaPrivateKey) -> Result<HwIdentity, String> {
         .to_vec();
     let mac = hmac_sha256(pub_spki_der.get(..16).unwrap_or(&pub_spki_der), &pub_spki_der);
     let device_id = hex_upper(&mac[..6]);
-    let mut device_hash = [0u8; 8];
-    device_hash.copy_from_slice(&mac[..8]);
+    let mut device_hash = [0u8; 16];
+    device_hash.copy_from_slice(hex_upper(&mac[..8]).as_bytes());
     Ok(HwIdentity {
         private,
         pub_spki_der,
@@ -92,6 +93,21 @@ fn hex_upper(bytes: &[u8]) -> String {
 }
 
 impl HwIdentity {
+    /// 解密手机用 RSA-OAEP 发来的 16B nonce + 32B 会话密钥。
+    pub fn decrypt_session_key(
+        &self,
+        ciphertext: &[u8],
+        secure_version: u8,
+    ) -> Result<Vec<u8>, String> {
+        let result = if secure_version == 1 {
+            self.private
+                .decrypt(Oaep::new_with_mgf_hash::<Sha256, Sha1>(), ciphertext)
+        } else {
+            self.private.decrypt(Oaep::new::<Sha256>(), ciphertext)
+        };
+        result.map_err(|e| format!("OAEP 解密会话密钥失败：{e}"))
+    }
+
     /// 用手机的公钥加密 16B nonce + 32B 会话密钥。
     /// `secure_version = 1` 时 MGF1 用 SHA-1，否则用 SHA-256（协议事实）。
     pub fn encrypt_session_key(

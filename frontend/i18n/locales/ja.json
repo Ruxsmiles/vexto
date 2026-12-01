@@ -342,6 +342,7 @@
     "hwOffToast": "ファーウェイシェアを無効にしました",
     "hwDevices": "最近のデバイス",
     "hwNoDevices": "まだファーウェイ端末からの接続はありません",
+    "protoHuawei": "ファーウェイシェア",
     "localInfoFailed": "ローカル情報の読み取りに失敗しました：{message}",
     "peersFailed": "デバイス一覧の読み取りに失敗しました：{message}",
     "pickFailed": "ファイルの選択に失敗しました：{message}",

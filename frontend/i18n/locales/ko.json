@@ -342,6 +342,7 @@
     "hwOffToast": "화웨이 공유를 껐습니다",
     "hwDevices": "최근 기기",
     "hwNoDevices": "아직 이 PC에 연결한 화웨이 기기가 없습니다",
+    "protoHuawei": "화웨이 공유",
     "localInfoFailed": "로컬 정보를 읽지 못했습니다: {message}",
     "peersFailed": "기기 목록을 읽지 못했습니다: {message}",
     "pickFailed": "파일을 선택하지 못했습니다: {message}",

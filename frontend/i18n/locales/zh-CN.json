@@ -342,6 +342,7 @@
     "hwOffToast": "已关闭华为分享",
     "hwDevices": "最近设备",
     "hwNoDevices": "还没有华为设备联系过这台电脑",
+    "protoHuawei": "华为分享",
     "localInfoFailed": "读取本机信息失败：{message}",
     "peersFailed": "读取设备列表失败：{message}",
     "pickFailed": "选择文件失败：{message}",

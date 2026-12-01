@@ -12,6 +12,7 @@
 #![allow(dead_code)]
 
 pub mod coap;
+pub mod control;
 pub mod crypto;
 pub mod discovery;
 pub mod identity;
@@ -48,19 +49,18 @@ impl ReceiveProtocol for HuaweiBackend {
     }
 
     fn pending(&self) -> Vec<IncomingRequest> {
-        // 认证/控制通道尚未接入，暂时不会有待确认请求。
-        Vec::new()
+        state::pending_requests()
     }
 
-    fn respond(&self, _session_id: &str, _accept: bool) -> Result<(), RespondError> {
-        Err(RespondError::Expired)
+    fn respond(&self, session_id: &str, accept: bool) -> Result<(), RespondError> {
+        state::respond_pending(session_id, accept)
     }
 
     fn active(&self) -> Vec<ActiveTransfer> {
         state::active_transfers()
     }
 
-    fn cancel(&self, _session_id: &str) -> Result<(), String> {
-        Err("huawei receive control channel not implemented yet".to_string())
+    fn cancel(&self, session_id: &str) -> Result<(), String> {
+        state::cancel_session(session_id)
     }
 }

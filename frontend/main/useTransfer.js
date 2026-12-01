@@ -278,7 +278,11 @@ export function useTransfer({ toast, setView, setSub }) {
 
   function openConfirm(req) {
     if (!req) return;
-    if (cfReq.value && cfReq.value.session_id === req.session_id) return;
+    if (cfReq.value && cfReq.value.session_id === req.session_id) {
+      // 同一请求的预览信息后到：更新内容，不重置忙碌/错误状态。
+      cfReq.value = req;
+      return;
+    }
     cfReq.value = req;
     cfBusy.value = false;
     cfError.value = "";

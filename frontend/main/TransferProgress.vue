@@ -9,6 +9,10 @@ const s = computed(() => transfer.tpCurrent());
 const st = computed(() => transfer.tpStatusOf(s.value));
 const sending = computed(() => !!s.value && s.value.direction === "send");
 const finished = computed(() => ["done", "cancelled", "failed"].includes(st.value));
+const isHuawei = computed(() => {
+  const cur = s.value;
+  return !!cur && (cur.protocol === "huawei" || String(cur.session_id || "").startsWith("hw-"));
+});
 
 const title = computed(() => {
   if (st.value === "preparing") return t("main.tpPreparing");
@@ -96,7 +100,10 @@ function fileStatus(f) {
 <template>
   <section id="tp" class="tp" :class="{ hidden: !transfer.tpOpen.value }" :aria-label="$t('main.tpAriaLabel')">
     <header class="tp-head">
-      <div class="tp-title">{{ title }}</div>
+      <div class="tp-title">
+        {{ title }}
+        <span v-if="isHuawei" class="tp-proto">{{ $t("main.protoHuawei") }}</span>
+      </div>
       <div class="tp-sub">{{ sub }}</div>
     </header>
 

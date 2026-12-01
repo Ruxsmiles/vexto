@@ -3,8 +3,13 @@
 //! 协议事实：DFile 数据帧 payload = `ciphertext || tag || nonce(12B)`，
 //! 密钥取会话密钥前 16 字节，AAD 为 64 个 ASCII `A`；nonce 每帧随机。
 
+use aes::Aes256;
+use aes_gcm::aead::consts::U16;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes128Gcm, Nonce};
+use aes_gcm::{Aes128Gcm, AesGcm, Nonce};
+
+/// 控制通道：AES-256-GCM + 16 字节 nonce（协议事实）。
+type Aes256Gcm16 = AesGcm<Aes256, U16>;
 
 pub const DFILE_AAD: [u8; 64] = [b'A'; 64];
 
@@ -13,6 +18,48 @@ fn cipher(key: &[u8]) -> Result<Aes128Gcm, String> {
         .get(..16)
         .ok_or("AES-GCM 密钥不足 16 字节")?;
     Aes128Gcm::new_from_slice(key).map_err(|e| format!("AES-128-GCM 初始化失败：{e}"))
+}
+
+fn cipher256(key: &[u8]) -> Result<Aes256Gcm16, String> {
+    let key = key
+        .get(..32)
+        .ok_or("AES-256-GCM 密钥不足 32 字节")?;
+    Aes256Gcm16::new_from_slice(key).map_err(|e| format!("AES-256-GCM 初始化失败：{e}"))
+}
+
+/// 控制通道（M9 mode2）：AES-256-GCM，16B nonce，空 AAD。
+pub fn open_control(key: &[u8], nonce: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    if nonce.len() != 16 {
+        return Err(format!("控制通道 nonce 必须是 16 字节，实际 {}", nonce.len()));
+    }
+    cipher256(key)?
+        .decrypt(
+            Nonce::<U16>::from_slice(nonce),
+            Payload {
+                msg: ciphertext,
+                aad: &[],
+            },
+        )
+        .map_err(|_| "控制通道解密失败".to_string())
+}
+
+pub fn seal_control(
+    key: &[u8],
+    nonce: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    if nonce.len() != 16 {
+        return Err(format!("控制通道 nonce 必须是 16 字节，实际 {}", nonce.len()));
+    }
+    cipher256(key)?
+        .encrypt(
+            Nonce::<U16>::from_slice(nonce),
+            Payload {
+                msg: plaintext,
+                aad: &[],
+            },
+        )
+        .map_err(|e| format!("控制通道加密失败：{e}"))
 }
 
 pub fn open_channel(
@@ -102,6 +149,16 @@ mod tests {
         let mut wrong = Vec::new();
         wrong.extend_from_slice(b"not-64-A");
         assert!(open_channel(&key, &nonce, &wrong, &payload[..payload.len() - 12]).is_err());
+    }
+
+    #[test]
+    fn control_channel_roundtrip() {
+        let key = [5u8; 32];
+        let nonce = [6u8; 16];
+        let plain = b"user_confirm";
+        let ct = seal_control(&key, &nonce, plain).unwrap();
+        assert_eq!(open_control(&key, &nonce, &ct).unwrap(), plain);
+        assert!(open_control(&[0u8; 16], &nonce, &ct).is_err());
     }
 
     #[test]

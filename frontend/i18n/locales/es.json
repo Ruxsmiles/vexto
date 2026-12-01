@@ -342,6 +342,7 @@
     "hwOffToast": "Huawei Share desactivado",
     "hwDevices": "Dispositivos recientes",
     "hwNoDevices": "Ningún dispositivo Huawei se ha conectado aún",
+    "protoHuawei": "Huawei Share",
     "localInfoFailed": "No se pudo leer la información local: {message}",
     "peersFailed": "No se pudo leer la lista de dispositivos: {message}",
     "pickFailed": "No se pudieron seleccionar los archivos: {message}",

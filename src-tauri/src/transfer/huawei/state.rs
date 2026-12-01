@@ -4,17 +4,20 @@
 //! `vexto-huawei-tcp`）、独立状态表。停止时置位 `AtomicBool`，两个线程
 //! 分别在 500 ms / 200 ms 内退出。
 
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::config;
-use crate::transfer::backend::ActiveTransfer;
+use crate::transfer::backend::{ActiveTransfer, IncomingRequest, RespondError};
+use crate::transfer::events::{emit, TransferEvent};
 use crate::transfer::receive::ServiceState;
 
-use super::{discovery, identity};
+use super::{control, discovery, identity};
 
 pub const UDP_PORT: u16 = 5684;
 pub const TCP_PORT_START: u16 = 38790;
@@ -32,13 +35,22 @@ pub struct HuaweiDevice {
     pub model: String,
 }
 
+/// 一条待确认的华为分享请求。`decision` 发给控制线程：true = 接受。
+pub struct PendingHuawei {
+    pub view: IncomingRequest,
+    pub decision: Sender<bool>,
+}
+
 struct Globals {
     state: Mutex<ServiceState>,
     devices: Mutex<Vec<HuaweiDevice>>,
     active: Mutex<Vec<ActiveTransfer>>,
+    pending: Mutex<Vec<PendingHuawei>>,
+    /// 会话 id → 取消标志（控制线程在帧间检查）。
+    sessions: Mutex<HashMap<String, Arc<AtomicBool>>>,
     stop: Mutex<Option<Arc<AtomicBool>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
-    identity: Mutex<Option<identity::HwIdentity>>,
+    identity: Mutex<Option<Arc<identity::HwIdentity>>>,
 }
 
 static GLOBALS: OnceLock<Globals> = OnceLock::new();
@@ -48,6 +60,8 @@ fn globals() -> &'static Globals {
         state: Mutex::new(ServiceState::Stopped),
         devices: Mutex::new(Vec::new()),
         active: Mutex::new(Vec::new()),
+        pending: Mutex::new(Vec::new()),
+        sessions: Mutex::new(HashMap::new()),
         stop: Mutex::new(None),
         threads: Mutex::new(Vec::new()),
         identity: Mutex::new(None),
@@ -70,14 +84,131 @@ pub fn active_transfers() -> Vec<ActiveTransfer> {
     lock(&globals().active).clone()
 }
 
+/// 控制连接的来源必须已经在发现缓存里（手机探测过本机）。
+pub fn is_known_peer(ip: std::net::IpAddr) -> bool {
+    let ip = ip.to_string();
+    lock(&globals().devices).iter().any(|d| d.ip == ip)
+}
+
+pub fn session_count() -> usize {
+    lock(&globals().sessions).len()
+}
+
+pub fn register_session(session_id: &str) -> Arc<AtomicBool> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    lock(&globals().sessions).insert(session_id.to_string(), cancelled.clone());
+    cancelled
+}
+
+pub fn unregister_session(session_id: &str) {
+    lock(&globals().sessions).remove(session_id);
+}
+
+pub fn cancel_session(session_id: &str) -> Result<(), String> {
+    let sessions = lock(&globals().sessions);
+    match sessions.get(session_id) {
+        Some(cancelled) => {
+            cancelled.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        None => Err("会话不存在或已结束".to_string()),
+    }
+}
+
+pub fn add_pending(view: IncomingRequest, decision: Sender<bool>) {
+    lock(&globals().pending).push(PendingHuawei {
+        view: view.clone(),
+        decision,
+    });
+    emit(TransferEvent::Incoming { req: view });
+}
+
+pub fn pending_requests() -> Vec<IncomingRequest> {
+    // 会话线程退出时会通过 guard 调 `drop_pending`；这里只做快照。
+    lock(&globals().pending)
+        .iter()
+        .map(|item| item.view.clone())
+        .collect()
+}
+
+/// 预览等后到信息到达时刷新待确认卡；只有确实存在待确认项才重新发事件。
+pub fn update_pending_view(session_id: &str, view: IncomingRequest) -> bool {
+    let updated = {
+        let mut list = lock(&globals().pending);
+        match list.iter_mut().find(|item| item.view.session_id == session_id) {
+            Some(item) => {
+                item.view = view.clone();
+                true
+            }
+            None => false,
+        }
+    };
+    if updated {
+        emit(TransferEvent::Incoming { req: view });
+    }
+    updated
+}
+
+pub fn respond_pending(session_id: &str, accept: bool) -> Result<(), RespondError> {
+    let entry = {
+        let mut list = lock(&globals().pending);
+        let position = list
+            .iter()
+            .position(|item| item.view.session_id == session_id);
+        position.map(|index| list.remove(index))
+    };
+    let Some(entry) = entry else {
+        return Err(RespondError::Expired);
+    };
+    entry
+        .decision
+        .send(accept)
+        .map_err(|_| RespondError::PeerCancelled)
+}
+
+pub fn drop_pending(session_id: &str) {
+    lock(&globals().pending).retain(|item| item.view.session_id != session_id);
+}
+
+pub fn upsert_active(transfer: ActiveTransfer) {
+    let mut list = lock(&globals().active);
+    list.retain(|item| item.session_id != transfer.session_id);
+    // 新会话开始前清掉已结束的老会话，页面只显示本次。
+    list.retain(|item| !matches!(item.status.as_str(), "done" | "failed" | "cancelled"));
+    list.push(transfer);
+    if list.len() > 4 {
+        list.remove(0);
+    }
+}
+
+pub fn set_active_status(session_id: &str, status: &str, message: Option<String>) {
+    let mut list = lock(&globals().active);
+    if let Some(item) = list.iter_mut().find(|item| item.session_id == session_id) {
+        item.status = status.to_string();
+        if message.is_some() {
+            item.message = message;
+        }
+    }
+}
+
+pub fn set_active_progress(session_id: &str, bytes: u64, total: u64) {
+    let mut list = lock(&globals().active);
+    if let Some(item) = list.iter_mut().find(|item| item.session_id == session_id) {
+        item.bytes = bytes;
+        if total > 0 {
+            item.total = total;
+        }
+    }
+}
+
 pub fn start_service(cfg: &config::Config) -> Result<(), String> {
     if matches!(*lock(&globals().state), ServiceState::Listening { .. }) {
         return Ok(());
     }
 
-    let identity = identity::load_or_generate(
+    let identity = Arc::new(identity::load_or_generate(
         &config::data_dir().join("huawei-identity.json"),
-    )?;
+    )?);
 
     let udp = UdpSocket::bind(("0.0.0.0", UDP_PORT))
         .map_err(|e| format!("UDP {UDP_PORT} 绑定失败（可能被其它华为组件占用）：{e}"))?;
@@ -97,6 +228,12 @@ pub fn start_service(cfg: &config::Config) -> Result<(), String> {
         device_id: identity.device_id.clone(),
         interface_whitelist: cfg.transfer_interface_whitelist.clone(),
     };
+    let control_ctx = Arc::new(control::ControlCtx {
+        identity: identity.clone(),
+        alias: ctx.alias.clone(),
+        tcp_port: port,
+        auto_accept: cfg.transfer_auto_accept,
+    });
 
     let udp_running = running.clone();
     let udp_thread = thread::Builder::new()
@@ -107,7 +244,7 @@ pub fn start_service(cfg: &config::Config) -> Result<(), String> {
     let tcp_running = running.clone();
     let tcp_thread = match thread::Builder::new()
         .name("vexto-huawei-tcp".to_string())
-        .spawn(move || run_tcp(tcp, port, tcp_running))
+        .spawn(move || run_tcp(tcp, tcp_running, control_ctx))
     {
         Ok(handle) => handle,
         Err(e) => {
@@ -140,6 +277,8 @@ pub fn stop_service() -> Result<(), String> {
     *lock(&globals().identity) = None;
     lock(&globals().devices).clear();
     lock(&globals().active).clear();
+    lock(&globals().pending).clear();
+    lock(&globals().sessions).clear();
     *lock(&globals().state) = ServiceState::Stopped;
     Ok(())
 }
@@ -160,15 +299,38 @@ fn bind_tcp(preferred: u16) -> Result<(TcpListener, u16), String> {
     ))
 }
 
-fn run_tcp(listener: TcpListener, port: u16, running: Arc<AtomicBool>) {
+fn run_tcp(listener: TcpListener, running: Arc<AtomicBool>, ctx: Arc<control::ControlCtx>) {
     while running.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, peer)) => {
-                // P2 接入 SoftBus 认证；当前先礼貌地拒绝，避免手机端长时间挂起。
-                crate::dlog::dlog(&format!(
-                    "huawei: {peer} 连接控制端口 {port}（认证通道尚未实现）"
-                ));
-                drop(stream);
+                if !discovery::is_private(peer.ip()) {
+                    crate::dlog::dlog(&format!("huawei: 拒绝非私网来源 {peer}"));
+                    drop(stream);
+                    continue;
+                }
+                if !is_known_peer(peer.ip()) {
+                    crate::dlog::dlog(&format!(
+                        "huawei: {peer} 未出现在发现缓存，拒绝控制连接"
+                    ));
+                    drop(stream);
+                    continue;
+                }
+                if session_count() >= 3 {
+                    crate::dlog::dlog(&format!("huawei: 并发会话已达上限，拒绝 {peer}"));
+                    drop(stream);
+                    continue;
+                }
+                let ctx = ctx.clone();
+                let spawned = thread::Builder::new()
+                    .name("vexto-huawei-session".to_string())
+                    .spawn(move || {
+                        if let Err(e) = control::handle(stream, peer, ctx) {
+                            crate::dlog::dlog(&format!("huawei: 会话 {peer} 结束：{e}"));
+                        }
+                    });
+                if let Err(e) = spawned {
+                    crate::dlog::dlog(&format!("huawei: 会话线程启动失败：{e}"));
+                }
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(200));
@@ -288,5 +450,44 @@ mod tests {
         }
         expire_devices();
         assert!(!devices().iter().any(|d| d.id == id));
+    }
+
+    #[test]
+    fn pending_respond_roundtrip() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let session_id = format!("hw-test-{}", std::process::id());
+        let view = IncomingRequest {
+            session_id: session_id.clone(),
+            protocol: "huawei".into(),
+            sender_alias: "Phone".into(),
+            sender_ip: "192.168.1.2".into(),
+            sender_model: String::new(),
+            sender_type: "mobile".into(),
+            total_bytes: 10,
+            files: Vec::new(),
+        };
+        add_pending(view, tx);
+        assert!(pending_requests()
+            .iter()
+            .any(|req| req.session_id == session_id));
+
+        respond_pending(&session_id, true).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap());
+        assert!(!pending_requests()
+            .iter()
+            .any(|req| req.session_id == session_id));
+        assert!(respond_pending(&session_id, true).is_err());
+    }
+
+    #[test]
+    fn session_cancel_flag_is_shared() {
+        let id = format!("hw-cancel-{}", std::process::id());
+        let flag = register_session(&id);
+        assert!(session_count() >= 1);
+        assert!(!flag.load(Ordering::Relaxed));
+        cancel_session(&id).unwrap();
+        assert!(flag.load(Ordering::Relaxed));
+        unregister_session(&id);
+        assert_eq!(session_count(), 0);
     }
 }

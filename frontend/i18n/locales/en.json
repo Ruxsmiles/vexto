@@ -342,6 +342,7 @@
     "hwOffToast": "Huawei Share disabled",
     "hwDevices": "Recent devices",
     "hwNoDevices": "No Huawei device has contacted this PC yet",
+    "protoHuawei": "Huawei Share",
     "localInfoFailed": "Failed to read local info: {message}",
     "peersFailed": "Failed to read device list: {message}",
     "pickFailed": "Failed to select files: {message}",

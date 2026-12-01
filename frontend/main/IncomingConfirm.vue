@@ -45,6 +45,9 @@ function openDir() {
       <div class="cf-alias" id="cfSender">{{ (req && req.sender_alias) || $t("main.unknownDevice") }}</div>
 
       <div class="cf-tags">
+        <div v-if="req && req.protocol === 'huawei'" class="cf-tag cf-proto">
+          {{ $t("main.protoHuawei") }}
+        </div>
         <div class="cf-tag cf-ip" :title="(req && req.sender_ip) || ''">
           {{ transfer.shortIp(req && req.sender_ip) }}
         </div>

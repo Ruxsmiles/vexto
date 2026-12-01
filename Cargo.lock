@@ -3128,6 +3128,7 @@ dependencies = [
 name = "lightbox"
 version = "0.6.0"
 dependencies = [
+ "aes",
  "aes-gcm",
  "arboard",
  "hmac",
