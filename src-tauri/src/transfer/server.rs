@@ -138,8 +138,42 @@ pub fn set_event_sink(f: impl Fn(TransferEvent) + Send + Sync + 'static) {
 ///
 /// 同时维护 [`ActiveTransfer`] 快照：传输页中途打开时靠它还原进度，
 /// 不必依赖「窗口开着时的那些事件」（风险 71 的同族问题）。
+/// 文件级进度事件的前端节流：同一会话最多约 10 次/秒。
+/// 大文件按 1.4 KB 分块直发事件会淹没 WebView，页面看起来完全不刷新。
+static PROGRESS_THROTTLE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+fn progress_throttle() -> &'static Mutex<HashMap<String, Instant>> {
+    PROGRESS_THROTTLE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn progress_event_allowed(session_id: &str) -> bool {
+    let now = Instant::now();
+    let mut map = lock(progress_throttle());
+    if let Some(last) = map.get(session_id) {
+        if now.duration_since(*last) < Duration::from_millis(100) {
+            return false;
+        }
+    }
+    map.insert(session_id.to_string(), now);
+    if map.len() > 8 {
+        let stale: Vec<String> = map.keys().take(map.len() - 8).cloned().collect();
+        for key in stale {
+            map.remove(&key);
+        }
+    }
+    true
+}
+
 pub(crate) fn emit(evt: TransferEvent) {
     if let TransferEvent::Progress { view } = &evt {
+        let terminal = matches!(view.status.as_str(), "done" | "failed" | "cancelled");
+        // 会话级（准备 / 开始 / 完成）不节流；只有高频的文件级块进度节流。
+        if !terminal
+            && !view.session_level
+            && !progress_event_allowed(&view.session_id)
+        {
+            return;
+        }
         // 华为分享的进度由它自己的状态表维护；这里只记 LocalSend 的快照，
         // 否则 `hw-` 会话会混进互传页的传输列表。
         if !view

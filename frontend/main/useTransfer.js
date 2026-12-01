@@ -52,7 +52,9 @@ export function useTransfer({ toast, setView, setSub }) {
   const cfError = ref("");
   let cfTimer = null;
 
-  const sessions = shallowRef([]);
+  // 深响应式：进度事件会原地更新会话/文件对象的 bytes/status，
+  // shallowRef 只看数组引用，总进度与文件行不会重算。
+  const sessions = ref([]);
   const tpOpen = ref(false);
   const tpAutoComplete = ref(false);
   const tpPendingCancel = ref(null);
@@ -397,11 +399,6 @@ export function useTransfer({ toast, setView, setSub }) {
   function renderTpWith(s) {
     sessions.value = [s];
     tpRender();
-    invoke("transfer_active")
-      .then((list) => {
-        if (Array.isArray(list) && list.length) tpSync(list);
-      })
-      .catch(() => {});
   }
 
   function tpOnProgress(view) {

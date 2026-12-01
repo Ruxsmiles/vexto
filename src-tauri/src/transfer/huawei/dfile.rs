@@ -387,6 +387,8 @@ fn run_file_channel(
     let mut session = 0u16;
     let mut transaction = 0u16;
     let mut last_progress = Instant::now();
+    let mut last_emit = Instant::now();
+    let mut last_emit_bytes = 0u64;
 
     loop {
         if ctx.cancelled.load(Ordering::Relaxed) {
@@ -504,6 +506,18 @@ fn run_file_channel(
                     })
                     .collect();
                 state::set_active_files(&ctx.session_id, rows);
+                // 文件头到达即视为传输开始；真机不一定发 cmd10，
+                // 不能只依赖控制通道那条 active 事件。
+                state::set_active_status(&ctx.session_id, "active", None);
+                emit_progress(
+                    &ctx.session_id,
+                    "",
+                    "active",
+                    0,
+                    expected_total,
+                    None,
+                    true,
+                );
                 send_control(
                     stream,
                     KIND_ACK,
@@ -529,15 +543,29 @@ fn run_file_channel(
                     let slot = &mut slots[position];
                     slot.write_chunk(seq, content)?;
                     received_total = received_total.saturating_add(content.len() as u64);
-                    emit_progress(
-                        &ctx.session_id,
-                        &slot.name,
-                        "active",
-                        slot.written,
-                        slot.size,
-                        None,
-                        false,
-                    );
+                    // 大文件按 1.4 KB 分块逐个发事件会淹没 WebView；这里
+                    // 每 100 ms 或每 256 KB 才推一次，文件完成事件仍即时发。
+                    let now = Instant::now();
+                    if now.duration_since(last_emit) >= Duration::from_millis(100)
+                        || received_total.saturating_sub(last_emit_bytes) >= 256 * 1024
+                    {
+                        state::set_active_progress(
+                            &ctx.session_id,
+                            received_total,
+                            expected_total,
+                        );
+                        emit_progress(
+                            &ctx.session_id,
+                            &slot.name,
+                            "active",
+                            slot.written,
+                            slot.size,
+                            None,
+                            false,
+                        );
+                        last_emit = now;
+                        last_emit_bytes = received_total;
+                    }
                 }
                 let size = slots[position].size;
                 let written = slots[position].written;
