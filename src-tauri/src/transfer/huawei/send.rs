@@ -12,17 +12,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use rsa::pkcs8::DecodePublicKey;
 use rsa::rand_core::{OsRng, RngCore};
 use uuid::Uuid;
 
 use crate::transfer::backend::{ActiveFile, ActiveTransfer};
 use crate::transfer::events::{emit, ProgressView, TransferEvent};
+use crate::transfer::history::{self, HistoryEntry, HistoryFile};
 
 use super::control::{self, Offer, MAX_FRAME_BYTES};
 use super::identity::HwIdentity;
 use super::softbus::Header;
-use super::{crypto, discovery, state, tlv};
+use super::{bytes, crypto, dfile, discovery, state, tlv};
 use super::tlv::Tlv;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -325,32 +328,352 @@ fn run_send_inner(plan: &SendPlan) -> Result<(), String> {
     )?;
     log(sid, "收到 cmd10");
 
-    // S2 到此为止：主动收尾，避免手机长时间挂起。文件通道在 S3 接入。
-    let _ = control::send_control(
-        &mut stream,
-        &plan.identity.device_hash,
-        &auth.session_key,
-        &mut seq,
-        2,
-        vec![Tlv {
-            tag: 1,
-            value: b"senderCancel".to_vec(),
-        }],
-    );
-    state::set_active_status(
-        sid,
-        "cancelled",
-        Some("认证与手机确认成功；文件通道将在下一阶段完成".to_string()),
-    );
-    emit_progress(
-        sid,
-        "cancelled",
-        0,
-        plan.files.iter().map(|file| file.size).sum(),
-        Some("认证与手机确认成功；文件通道将在下一阶段完成".to_string()),
-        true,
-    );
+    let sent = match send_after_confirm(&mut stream, plan, &auth, &mut seq, local_ip) {
+        Ok(sent) => sent,
+        Err(error) => {
+            let _ = control::send_control(
+                &mut stream,
+                &plan.identity.device_hash,
+                &auth.session_key,
+                &mut seq,
+                2,
+                vec![Tlv {
+                    tag: 1,
+                    value: b"senderCancel".to_vec(),
+                }],
+            );
+            return Err(error);
+        }
+    };
+
+    let total = plan.files.iter().map(|file| file.size).sum::<u64>();
+    state::set_active_progress(sid, total, total);
+    state::set_active_status(sid, "done", None);
+    emit_progress(sid, "done", total, total, None, true);
+    let at_ms = now_ms();
+    history::append(HistoryEntry {
+        id: format!("{sid}-{at_ms}"),
+        session_id: sid.clone(),
+        direction: "send".to_string(),
+        peer: plan.peer_name.clone(),
+        status: "done".to_string(),
+        message: None,
+        total_bytes: total,
+        at_ms,
+        files: sent
+            .into_iter()
+            .map(|file| HistoryFile {
+                name: file.name,
+                size: file.size,
+                path: file.path.to_string_lossy().to_string(),
+            })
+            .collect(),
+    });
+    log(sid, "发送完成");
     Ok(())
+}
+
+fn send_after_confirm(
+    stream: &mut TcpStream,
+    plan: &SendPlan,
+    auth: &Auth,
+    _seq: &mut u64,
+    _local_ip: IpAddr,
+) -> Result<Vec<dfile::SentFile>, String> {
+    let sid = &plan.session_id;
+    let key = &auth.session_key;
+
+    send_meta_node(stream, plan, key)?;
+    log(sid, "MetaNode 握手完成");
+
+    let byte_port = negotiate_endpoint(
+        stream,
+        plan,
+        key,
+        16,
+        &format!("{{\"CODE\":3}}{}", '\0'),
+        Duration::from_secs(10),
+    )?;
+    log(sid, &format!("bytes 端口 {byte_port}"));
+
+    let mut byte_key = [0u8; 32];
+    let mut rng = OsRng;
+    rng.fill_bytes(&mut byte_key);
+    let names: Vec<String> = plan
+        .files
+        .iter()
+        .map(|file| file.name.clone())
+        .collect();
+    let byte_conn = connect_media(plan.ip, byte_port)?;
+    let _byte_stream = bytes::send_byte_channel(
+        byte_conn,
+        *key,
+        byte_key,
+        plan.identity.device_id.clone(),
+        plan.identity.device_hash,
+        &names,
+    )?;
+    log(sid, "bytes 预览已确认");
+
+    let mut file_key = [0u8; 32];
+    rng.fill_bytes(&mut file_key);
+    let request = format!(
+        "{}\0",
+        serde_json::json!({
+            "CODE": 1538,
+            "BUSINESS_TYPE": 3,
+            "API_VERSION": 0,
+            "STREAM_TYPE": 255,
+            "MY_CHANNEL_ID": 1,
+            "SESSION_KEY": STANDARD.encode(file_key),
+        })
+    );
+    let file_port = negotiate_endpoint(
+        stream,
+        plan,
+        key,
+        17,
+        &request,
+        Duration::from_secs(10),
+    )?;
+    log(sid, &format!("文件端口 {file_port}"));
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let control_stream = stream
+        .try_clone()
+        .map_err(|e| format!("克隆控制通道失败：{e}"))?;
+    spawn_control_reader(
+        control_stream,
+        *key,
+        plan.cancelled.clone(),
+        stop.clone(),
+        sid.clone(),
+    );
+
+    let file_conn = connect_media(plan.ip, file_port)?;
+    let result = dfile::send_file_channel(
+        file_conn,
+        dfile::SendFileCtx {
+            session_id: sid.clone(),
+            files: plan
+                .files
+                .iter()
+                .map(|file| dfile::SendFile {
+                    path: file.path.clone(),
+                    name: file.name.clone(),
+                    size: file.size,
+                })
+                .collect(),
+            file_key,
+            cancelled: plan.cancelled.clone(),
+        },
+    );
+    stop.store(true, Ordering::SeqCst);
+    result
+}
+
+fn send_meta_node(
+    stream: &mut TcpStream,
+    plan: &SendPlan,
+    session_key: &[u8; 32],
+) -> Result<(), String> {
+    let meta = format!(
+        "{}\0",
+        serde_json::json!({
+            "DEVICE_NAME": state::probe_context()
+                .map(|ctx| ctx.alias)
+                .unwrap_or_else(|| "Vexto".to_string()),
+            "DEVICE_TYPE_ID": 12,
+            "META_NODE_ID": plan.identity.meta_node_id,
+            "FLAG": 100,
+        })
+    );
+    let mut seq = 0u64;
+    control::send_m21(
+        stream,
+        &mut seq,
+        session_key,
+        0xFFFF0002,
+        5,
+        0,
+        0,
+        meta.as_bytes(),
+    )?;
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if plan.cancelled.load(Ordering::Relaxed) {
+            return Err("已取消".to_string());
+        }
+        let Some((header, payload)) = read_frame_or_timeout(stream)? else {
+            continue;
+        };
+        if header.module != 21 {
+            continue;
+        }
+        let Ok((inner, plain)) = control::open_m21(&payload, session_key) else {
+            continue;
+        };
+        if inner.magic == 0xFFFF0002 && inner.module == 5 {
+            let _ = control::send_m21(
+                stream,
+                &mut seq,
+                session_key,
+                0xFFFF0002,
+                5,
+                0,
+                0,
+                meta.as_bytes(),
+            );
+            let _ = control::send_m21(
+                stream,
+                &mut seq,
+                session_key,
+                0xFFFF0008,
+                5,
+                inner.seq,
+                0,
+                b"META_DEVICE_INFO_ACK\0",
+            );
+        }
+        if inner.magic == 0xFFFF0008 {
+            crate::dlog::dlog(&format!(
+                "huawei-send[{}] META_ACK {}",
+                plan.session_id,
+                String::from_utf8_lossy(trim_nul(&plain))
+            ));
+            return Ok(());
+        }
+    }
+    Err("等待 MetaNode ACK 超时".to_string())
+}
+
+fn negotiate_endpoint(
+    stream: &mut TcpStream,
+    plan: &SendPlan,
+    session_key: &[u8; 32],
+    module: u32,
+    request: &str,
+    timeout: Duration,
+) -> Result<u16, String> {
+    let mut seq = 0u64;
+    control::send_m21(
+        stream,
+        &mut seq,
+        session_key,
+        0xFFFF0004,
+        module,
+        0,
+        0,
+        request.as_bytes(),
+    )?;
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if plan.cancelled.load(Ordering::Relaxed) {
+            return Err("已取消".to_string());
+        }
+        let Some((header, payload)) = read_frame_or_timeout(stream)? else {
+            continue;
+        };
+        if header.module != 21 {
+            continue;
+        }
+        let Ok((inner, plain)) = control::open_m21(&payload, session_key) else {
+            continue;
+        };
+        if inner.magic != 0xFFFF0004 || inner.module != module {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_slice(trim_nul(&plain))
+            .map_err(|e| format!("module{module} 应答 JSON 无效：{e}"))?;
+        let port = value
+            .get("P2P_PORT")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        if !(1..=u16::MAX as u64).contains(&port) {
+            return Err(format!("module{module} 应答缺少有效端口：{value}"));
+        }
+        crate::dlog::dlog(&format!(
+            "huawei-send[{}] module{module} 应答 {}",
+            plan.session_id,
+            String::from_utf8_lossy(trim_nul(&plain))
+        ));
+        return Ok(port as u16);
+    }
+    Err(format!("等待 module{module} 端口超时"))
+}
+
+fn connect_media(ip: IpAddr, port: u16) -> Result<TcpStream, String> {
+    let stream = TcpStream::connect_timeout(&SocketAddr::new(ip, port), CONNECT_TIMEOUT)
+        .map_err(|e| format!("连接媒体端口 {ip}:{port} 失败：{e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(90)));
+    Ok(stream)
+}
+
+fn spawn_control_reader(
+    mut stream: TcpStream,
+    session_key: [u8; 32],
+    cancelled: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    session_id: String,
+) {
+    let _ = std::thread::Builder::new()
+        .name("vexto-huawei-send-ctl".to_string())
+        .spawn(move || {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+            while !stop.load(Ordering::Relaxed) && !cancelled.load(Ordering::Relaxed) {
+                match control::read_frame(&mut stream, MAX_FRAME_BYTES) {
+                    Ok((header, payload)) => {
+                        if header.module != 9 {
+                            continue;
+                        }
+                        let Ok(envelope) = control::parse_envelope(&payload) else {
+                            continue;
+                        };
+                        if envelope.mode != 2 {
+                            continue;
+                        }
+                        let Ok(plain) =
+                            control::open_mode2(&envelope.meta, &envelope.cipher, &session_key)
+                        else {
+                            continue;
+                        };
+                        let Ok((command, fields)) = control::split_command(&plain) else {
+                            continue;
+                        };
+                        if command == 2
+                            || command == 12
+                            || control::is_peer_cancel(&fields)
+                        {
+                            log(&session_id, &format!("手机发送控制命令 {command}，取消发送"));
+                            cancelled.store(true, Ordering::SeqCst);
+                        }
+                    }
+                    Err(e) if is_timeout_error(&e) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+}
+
+fn trim_nul(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == 0 {
+        end -= 1;
+    }
+    &bytes[..end]
+}
+
+fn is_timeout_error(error: &str) -> bool {
+    error.contains("timed out") || error.contains("10060") || error.contains("10035")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn authenticate(stream: &mut TcpStream, plan: &SendPlan) -> Result<Auth, String> {

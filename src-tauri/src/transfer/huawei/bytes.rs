@@ -116,6 +116,82 @@ pub fn receive_byte_channel(
     Ok(())
 }
 
+/// 发送端的 bytes 通道：握手 → 预览(cmd8) → previewOK，成功后把连接交给调用方保持。
+pub fn send_byte_channel(
+    mut stream: TcpStream,
+    session_key: [u8; 32],
+    byte_key: [u8; 32],
+    device_id: String,
+    device_hash: [u8; 16],
+    names: &[String],
+) -> Result<TcpStream, String> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(BYTES_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(BYTES_TIMEOUT));
+
+    let handshake = format!(
+        "{}\0",
+        json!({
+            "CODE": 1,
+            "API_VERSION": 2,
+            "MTU_SIZE": 4096,
+            "DEVICE_ID": device_id,
+            "PKG_NAME": "ohos.InterConnection.iShare",
+            "TRANS_CAPABILITY": 0,
+            "AUTH_STATE": "",
+            "SESSION_KEY": STANDARD.encode(byte_key),
+        })
+    );
+    write_softbus_frame(&mut stream, 6, 0, 0x94, &session_key, handshake.as_bytes())?;
+
+    let (header, payload) = read_softbus_frame(&mut stream)?;
+    if header.module != 6 {
+        return Err(format!("bytes 首帧应答 module 不是 6：{}", header.module));
+    }
+    let (_, ack) = crypto::open_session_try(&session_key, &payload)?;
+    crate::dlog::dlog(&format!(
+        "huawei-send bytes 握手应答：{}",
+        String::from_utf8_lossy(trim_nul(&ack))
+    ));
+
+    let names_text = names.join("|");
+    let command = control::control_command(
+        8,
+        vec![
+            Tlv {
+                tag: 11,
+                value: names_text.into_bytes(),
+            },
+            Tlv {
+                tag: 13,
+                value: b"2026-12-03".to_vec(),
+            },
+        ],
+    );
+    let envelope = control::build_mode2_envelope(&device_hash, &session_key, &command)?;
+    let mut rng = OsRng;
+    let mut nonce = [0u8; 12];
+    rng.fill_bytes(&mut nonce);
+    let cipher = crypto::seal_session(&byte_key, &nonce, &envelope)?;
+    let mut payload = Vec::with_capacity(nonce.len() + cipher.len());
+    payload.extend_from_slice(&nonce);
+    payload.extend_from_slice(&cipher);
+    write_bytes_frame(&mut stream, 0, &payload)?;
+
+    let (_flags, data) = read_bytes_frame(&mut stream)?;
+    let (_, reply) = crypto::open_session_try(&byte_key, &data)?;
+    let envelope = control::parse_envelope(&reply)?;
+    let command_plain = control::open_mode2(&envelope.meta, &envelope.cipher, &session_key)?;
+    let (number, fields) = control::split_command(&command_plain)?;
+    let confirmed = super::tlv::get(&fields, 8)
+        .map(|value| String::from_utf8_lossy(value).contains("previewOK"))
+        .unwrap_or(false);
+    if number != 1 || !confirmed {
+        return Err("手机未确认文件预览".to_string());
+    }
+    Ok(stream)
+}
+
 fn decode_key(value: Option<&str>) -> Result<[u8; 32], String> {
     let text = value.ok_or("bytes 握手缺少 SESSION_KEY")?;
     let bytes = STANDARD

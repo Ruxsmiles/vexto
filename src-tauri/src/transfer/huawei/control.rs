@@ -300,7 +300,7 @@ fn trim_nul_bytes(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
-fn open_m21(payload: &[u8], session_key: &[u8; 32]) -> Result<(Header, Vec<u8>), String> {
+pub(crate) fn open_m21(payload: &[u8], session_key: &[u8; 32]) -> Result<(Header, Vec<u8>), String> {
     if payload.len() < softbus::HEADER_LEN + 8 + 16 {
         return Err("module21 帧过短".to_string());
     }
@@ -316,7 +316,7 @@ fn open_m21(payload: &[u8], session_key: &[u8; 32]) -> Result<(Header, Vec<u8>),
     Ok((inner, plain))
 }
 
-fn build_m21(
+pub(crate) fn build_m21(
     session_key: &[u8; 32],
     magic: u32,
     module: u32,
@@ -348,7 +348,7 @@ fn build_m21(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn send_m21(
+pub(crate) fn send_m21(
     stream: &mut TcpStream,
     seq: &mut u64,
     session_key: &[u8; 32],

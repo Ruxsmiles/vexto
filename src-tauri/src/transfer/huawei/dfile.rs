@@ -150,13 +150,18 @@ pub struct Settings {
 
 /// Settings 固定 100 字节布局（接收端回复用；与参考实现一致）。
 pub fn settings_payload(encrypt_headers: bool) -> Vec<u8> {
+    settings_payload_with(if encrypt_headers { 0x100 } else { 0 })
+}
+
+/// 发送端 Settings：真机协商值 MTU 1472 / conn 2 / headerEnc 1 / capsCheck 876。
+pub fn settings_payload_with(caps_check: u32) -> Vec<u8> {
     let mut payload = vec![0u8; 100];
     payload[0..2].copy_from_slice(&1472u16.to_be_bytes());
     payload[2..4].copy_from_slice(&2u16.to_be_bytes());
     payload[4..8].copy_from_slice(&1u32.to_be_bytes());
     payload[16..20].copy_from_slice(&1472u32.to_be_bytes());
-    payload[20..24].copy_from_slice(&(if encrypt_headers { 0x100u32 } else { 0 }).to_be_bytes());
-    payload[91] = u8::from(encrypt_headers);
+    payload[20..24].copy_from_slice(&caps_check.to_be_bytes());
+    payload[91] = 1;
     payload[96..100].copy_from_slice(&1u32.to_be_bytes());
     payload
 }
@@ -648,6 +653,285 @@ fn finish_session(
     Ok(())
 }
 
+pub struct SendFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+}
+
+pub struct SendFileCtx {
+    pub session_id: String,
+    pub files: Vec<SendFile>,
+    pub file_key: [u8; 32],
+    pub cancelled: Arc<AtomicBool>,
+}
+
+pub struct SentFile {
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+pub fn build_file_header(files: &[SendFile]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(files.len() as u16).to_be_bytes());
+    for (index, file) in files.iter().enumerate() {
+        let id = (index + 1) as u16;
+        let name = file.name.as_bytes();
+        out.extend_from_slice(&id.to_be_bytes());
+        out.extend_from_slice(&file.size.to_be_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        out.extend_from_slice(name);
+    }
+    out
+}
+
+/// 发送端文件通道：Settings → 文件头 → DATA → DONE。
+pub fn send_file_channel(
+    mut stream: TcpStream,
+    ctx: SendFileCtx,
+) -> Result<Vec<SentFile>, String> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(FILE_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(FILE_READ_POLL));
+
+    let settings = Frame {
+        kind: KIND_SETTINGS,
+        flags: 0,
+        session: 0,
+        transaction: 0,
+        payload: settings_payload_with(876),
+    };
+    stream
+        .write_all(&settings.encode())
+        .map_err(|e| format!("发送 DFile Settings 失败：{e}"))?;
+
+    // 手机可能回一帧自己的 Settings；读不到也继续。
+    let settings_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < settings_deadline {
+        match read_frame(&mut stream) {
+            Ok(frame) if frame.kind == KIND_SETTINGS => {
+                if let Ok(values) = parse_settings(&frame.payload) {
+                    crate::dlog::dlog(&format!(
+                        "huawei-send[{}] DFile Settings MTU={} conn={} headerEnc={} caps=0x{:X}",
+                        ctx.session_id, values.mtu, values.connection_type,
+                        values.header_enc, values.caps_check
+                    ));
+                }
+                break;
+            }
+            Ok(_) => continue,
+            Err(e) if is_timeout(&e) => break,
+            Err(e) => return Err(e),
+        }
+    }
+
+    let header_payload = build_file_header(&ctx.files);
+    let header = build_control_frame(
+        KIND_FILE_HEADER,
+        0,
+        0,
+        1,
+        &header_payload,
+        &ctx.file_key,
+    )?;
+    stream
+        .write_all(&header)
+        .map_err(|e| format!("发送 DFile 文件头失败：{e}"))?;
+    wait_for_ack(&mut stream, Duration::from_secs(10))?;
+
+    let ack_stream = stream
+        .try_clone()
+        .map_err(|e| format!("克隆文件通道失败：{e}"))?;
+    let done_sent = Arc::new(AtomicBool::new(false));
+    let done_ack = Arc::new(AtomicBool::new(false));
+    let ack_done_sent = done_sent.clone();
+    let ack_done = done_ack.clone();
+    let _ = std::thread::Builder::new()
+        .name("vexto-huawei-dfile-ack".to_string())
+        .spawn(move || {
+            let mut ack_stream = ack_stream;
+            let _ = ack_stream.set_read_timeout(Some(Duration::from_secs(5)));
+            loop {
+                match read_frame(&mut ack_stream) {
+                    Ok(frame) => match frame.kind {
+                        KIND_DONE_ACK => ack_done.store(true, Ordering::SeqCst),
+                        KIND_ACK if ack_done_sent.load(Ordering::SeqCst) => {
+                            ack_done.store(true, Ordering::SeqCst);
+                        }
+                        _ => {}
+                    },
+                    Err(e) if is_timeout(&e) => {
+                        if ack_done.load(Ordering::SeqCst) {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+    let total_expected = ctx.files.iter().map(|file| file.size).sum::<u64>();
+    let mut sent_total = 0u64;
+    let mut last_emit = Instant::now();
+    let mut last_emit_bytes = 0u64;
+    let mut sent_files = Vec::with_capacity(ctx.files.len());
+    let mut rng = OsRng;
+
+    for (index, file) in ctx.files.iter().enumerate() {
+        if ctx.cancelled.load(Ordering::Relaxed) {
+            return Err("已取消".to_string());
+        }
+        let id = (index + 1) as u16;
+        let mut source = std::fs::File::open(&file.path)
+            .map_err(|e| format!("打开源文件失败 {}：{e}", file.path.display()))?;
+        let mut buf = vec![0u8; MAX_DATA_BYTES as usize];
+        let mut seq = 1u32;
+        let mut sent = 0u64;
+        loop {
+            if ctx.cancelled.load(Ordering::Relaxed) {
+                return Err("已取消".to_string());
+            }
+            let n = source
+                .read(&mut buf)
+                .map_err(|e| format!("读取源文件失败：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            let mut plain = Vec::with_capacity(8 + n);
+            plain.extend_from_slice(&id.to_be_bytes());
+            plain.extend_from_slice(&seq.to_be_bytes());
+            plain.extend_from_slice(&1u16.to_be_bytes());
+            plain.extend_from_slice(&buf[..n]);
+            let mut nonce = [0u8; 12];
+            rng.fill_bytes(&mut nonce);
+            let sealed = crypto::seal_dfile_with_nonce(&ctx.file_key, &nonce, &plain)?;
+            let mut payload = Vec::with_capacity(6 + sealed.len());
+            payload.extend_from_slice(&id.to_be_bytes());
+            payload.extend_from_slice(&seq.to_be_bytes());
+            payload.extend_from_slice(&sealed);
+            let frame = Frame {
+                kind: KIND_DATA,
+                flags: 0,
+                session: 0,
+                transaction: 0,
+                payload,
+            };
+            stream
+                .write_all(&frame.encode())
+                .map_err(|e| format!("发送 DFile 数据失败：{e}"))?;
+            seq = seq.wrapping_add(1);
+            sent = sent.saturating_add(n as u64);
+            sent_total = sent_total.saturating_add(n as u64);
+            let now = Instant::now();
+            if now.duration_since(last_emit) >= Duration::from_millis(100)
+                || sent_total.saturating_sub(last_emit_bytes) >= 256 * 1024
+            {
+                state::set_active_progress(&ctx.session_id, sent_total, total_expected);
+                emit_send_progress(
+                    &ctx.session_id,
+                    &file.name,
+                    "active",
+                    sent,
+                    file.size,
+                    None,
+                    false,
+                );
+                last_emit = now;
+                last_emit_bytes = sent_total;
+            }
+        }
+        emit_send_progress(
+            &ctx.session_id,
+            &file.name,
+            "done",
+            sent,
+            file.size,
+            Some(file.path.to_string_lossy().to_string()),
+            false,
+        );
+        sent_files.push(SentFile {
+            name: file.name.clone(),
+            path: file.path.clone(),
+            size: sent,
+        });
+    }
+
+    let ids = ids_payload(&(1..=ctx.files.len() as u16).collect::<Vec<_>>());
+    let done = build_control_frame(KIND_DONE, 0, 0, 1, &ids, &ctx.file_key)?;
+    stream
+        .write_all(&done)
+        .map_err(|e| format!("发送 DFile DONE 失败：{e}"))?;
+    done_sent.store(true, Ordering::SeqCst);
+
+    let done_deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < done_deadline {
+        if ctx.cancelled.load(Ordering::Relaxed) {
+            return Err("已取消".to_string());
+        }
+        if done_ack.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !done_ack.load(Ordering::SeqCst) {
+        return Err("手机未确认文件完成".to_string());
+    }
+
+    state::set_active_progress(&ctx.session_id, sent_total, total_expected);
+    emit_send_progress(
+        &ctx.session_id,
+        "",
+        "done",
+        sent_total,
+        total_expected,
+        None,
+        true,
+    );
+    Ok(sent_files)
+}
+
+fn wait_for_ack(stream: &mut TcpStream, timeout: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match read_frame(stream) {
+            Ok(frame) if frame.kind == KIND_ACK => return Ok(()),
+            Ok(_) => continue,
+            Err(e) if is_timeout(&e) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err("等待文件头 ACK 超时".to_string())
+}
+
+fn is_timeout(error: &str) -> bool {
+    error.contains("timed out") || error.contains("10060") || error.contains("10035")
+}
+
+fn emit_send_progress(
+    session_id: &str,
+    file_name: &str,
+    status: &str,
+    bytes: u64,
+    total: u64,
+    message: Option<String>,
+    session_level: bool,
+) {
+    emit(TransferEvent::Progress {
+        view: ProgressView {
+            session_id: session_id.to_string(),
+            direction: "send".to_string(),
+            file_name: file_name.to_string(),
+            bytes,
+            total,
+            speed_bps: None,
+            status: status.to_string(),
+            message,
+            session_level,
+        },
+    });
+}
+
 fn send_control(
     stream: &mut TcpStream,
     kind: u8,
@@ -810,5 +1094,63 @@ mod tests {
         assert_eq!(settings.connection_type, 2);
         assert_eq!(settings.header_enc, 1);
         assert_eq!(settings.caps_check, 0x100);
+    }
+
+    #[test]
+    fn file_header_builder_roundtrips() {
+        let files = vec![
+            SendFile {
+                path: PathBuf::from("a.txt"),
+                name: "a.txt".into(),
+                size: 3,
+            },
+            SendFile {
+                path: PathBuf::from("b.jpg"),
+                name: "b.jpg".into(),
+                size: 10,
+            },
+        ];
+        let payload = build_file_header(&files);
+        let entries = parse_file_header(&payload).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, 1);
+        assert_eq!(entries[0].name, "a.txt");
+        assert_eq!(entries[1].id, 2);
+        assert_eq!(entries[1].size, 10);
+    }
+
+    #[test]
+    fn sender_settings_uses_caps_876() {
+        let payload = settings_payload_with(876);
+        let settings = parse_settings(&payload).unwrap();
+        assert_eq!(settings.mtu, 1472);
+        assert_eq!(settings.connection_type, 2);
+        assert_eq!(settings.header_enc, 1);
+        assert_eq!(settings.caps_check, 876);
+    }
+
+    #[test]
+    fn data_frame_roundtrips() {
+        let key = [7u8; 32];
+        let id = 3u16;
+        let seq = 9u32;
+        let content = b"hello";
+        let mut plain = Vec::new();
+        plain.extend_from_slice(&id.to_be_bytes());
+        plain.extend_from_slice(&seq.to_be_bytes());
+        plain.extend_from_slice(&1u16.to_be_bytes());
+        plain.extend_from_slice(content);
+        let nonce = [1u8; 12];
+        let sealed = crypto::seal_dfile_with_nonce(&key, &nonce, &plain).unwrap();
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&id.to_be_bytes());
+        payload.extend_from_slice(&seq.to_be_bytes());
+        payload.extend_from_slice(&sealed);
+        let (parsed_id, parsed_seq, cipher) = parse_data_header(&payload).unwrap();
+        assert_eq!(parsed_id, id);
+        assert_eq!(parsed_seq, seq);
+        let decoded = decrypt_data(&key, cipher).unwrap();
+        let offset = inner_data_offset(&decoded, id, seq);
+        assert_eq!(&decoded[offset..], content);
     }
 }
