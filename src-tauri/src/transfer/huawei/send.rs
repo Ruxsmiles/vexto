@@ -6,7 +6,7 @@
 //! clean-room：只依据协议事实独立实现，未拷贝参考项目源码/命名/文档原文。
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -378,7 +378,7 @@ fn send_after_confirm(
     plan: &SendPlan,
     auth: &Auth,
     _seq: &mut u64,
-    _local_ip: IpAddr,
+    local_ip: IpAddr,
 ) -> Result<Vec<dfile::SentFile>, String> {
     let sid = &plan.session_id;
     let key = &auth.session_key;
@@ -386,12 +386,48 @@ fn send_after_confirm(
     send_meta_node(stream, plan, key)?;
     log(sid, "MetaNode 握手完成");
 
+    let byte_listener = TcpListener::bind(("0.0.0.0", 0))
+        .map_err(|e| format!("绑定 bytes 本地端口失败：{e}"))?;
+    let local_port = byte_listener
+        .local_addr()
+        .map_err(|e| format!("读取 bytes 本地端口失败：{e}"))?
+        .port();
+    let listener_id = sid.clone();
+    let _ = std::thread::Builder::new()
+        .name("vexto-huawei-send-byte-listen".to_string())
+        .spawn(move || {
+            let _ = byte_listener.set_nonblocking(true);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < deadline {
+                match byte_listener.accept() {
+                    Ok((stream, peer)) => {
+                        log(&listener_id, &format!("手机反向连接 bytes 端口 {peer}"));
+                        drop(stream);
+                        return;
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+
+    let request = format!(
+        "{}\0",
+        serde_json::json!({
+            "CODE": 3,
+            "P2P_IP": local_ip.to_string(),
+            "P2P_PORT": local_port,
+            "PROTOCOL_TYPE": 4,
+        })
+    );
     let byte_port = negotiate_endpoint(
         stream,
         plan,
         key,
         16,
-        &format!("{{\"CODE\":3}}{}", '\0'),
+        &request,
         Duration::from_secs(10),
     )?;
     log(sid, &format!("bytes 端口 {byte_port}"));
@@ -420,12 +456,22 @@ fn send_after_confirm(
     let request = format!(
         "{}\0",
         serde_json::json!({
-            "CODE": 1538,
-            "BUSINESS_TYPE": 3,
-            "API_VERSION": 0,
-            "STREAM_TYPE": 255,
             "MY_CHANNEL_ID": 1,
+            "MY_IP": local_ip.to_string(),
+            "DEVICE_ID": plan.identity.device_id,
+            "CODE": 1538,
+            "API_VERSION": 2,
+            "BUSINESS_TYPE": 3,
+            "STREAM_TYPE": 255,
+            "CHANNEL_TYPE": 1,
+            "UDP_CONN_TYPE": 1,
+            "BUS_NAME": "IShareReceiverFileSession",
+            "CLIENT_BUS_NAME": "IShareSenderFileSession",
+            "PKG_NAME": "ohos.InterConnection.iShare",
             "SESSION_KEY": STANDARD.encode(file_key),
+            "TRANS_CAPABILITY": 0,
+            "UDP_CHANNEL_CAPABILITY": 0,
+            "ROUTE_TYPE": 2,
         })
     );
     let file_port = negotiate_endpoint(
@@ -557,13 +603,15 @@ fn negotiate_endpoint(
     timeout: Duration,
 ) -> Result<u16, String> {
     let mut seq = 0u64;
+    let mut rng = OsRng;
+    let inner_seq = rng.next_u64();
     control::send_m21(
         stream,
         &mut seq,
         session_key,
         0xFFFF0004,
         module,
-        0,
+        inner_seq,
         0,
         request.as_bytes(),
     )?;
@@ -952,10 +1000,9 @@ fn send_offer(
         let ext = file
             .path
             .extension()
-            .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+            .map(|ext| format!(".{}", ext.to_string_lossy().to_ascii_lowercase()))
             .unwrap_or_default();
-        let ext = if ext.is_empty() { "bin".to_string() } else { ext };
-        if !is_image_extension(&ext) {
+        if !is_image_extension(ext.trim_start_matches('.')) {
             all_images = false;
         }
         *extensions.entry(ext).or_insert(0) += 1;

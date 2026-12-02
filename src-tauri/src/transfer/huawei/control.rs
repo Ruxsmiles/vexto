@@ -597,18 +597,12 @@ pub fn parse_offer(items: &[Tlv]) -> Option<Offer> {
     })
 }
 
-fn varint_value(value: u64) -> Vec<u8> {
-    let mut out = Vec::new();
-    tlv::write_varint(value, &mut out);
-    out
-}
-
-/// 发送方向的 cmd7 offer；与 `parse_offer` 的 tag 一一对应。
+/// 发送方向的 cmd7 offer；字段按协议事实全部是 UTF-8 文本。
 pub(crate) fn build_offer(offer: &Offer) -> Vec<Tlv> {
     vec![
         Tlv {
             tag: 1,
-            value: varint_value(offer.send_type),
+            value: offer.send_type.to_string().into_bytes(),
         },
         Tlv {
             tag: 2,
@@ -616,19 +610,27 @@ pub(crate) fn build_offer(offer: &Offer) -> Vec<Tlv> {
         },
         Tlv {
             tag: 3,
-            value: varint_value(offer.count),
+            value: offer.count.to_string().into_bytes(),
         },
         Tlv {
             tag: 4,
-            value: varint_value(offer.total_bytes),
+            value: offer.total_bytes.to_string().into_bytes(),
+        },
+        Tlv {
+            tag: 5,
+            value: b"0".to_vec(),
         },
         Tlv {
             tag: 6,
-            value: varint_value(offer.file_count),
+            value: offer.file_count.to_string().into_bytes(),
         },
         Tlv {
             tag: 7,
             value: offer.extensions.as_bytes().to_vec(),
+        },
+        Tlv {
+            tag: 16,
+            value: b"0".to_vec(),
         },
     ]
 }

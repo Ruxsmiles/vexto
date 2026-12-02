@@ -134,11 +134,15 @@ pub fn send_byte_channel(
         json!({
             "CODE": 1,
             "API_VERSION": 2,
-            "MTU_SIZE": 4096,
-            "DEVICE_ID": device_id,
+            "BUS_NAME": "IShareReceiverBytesSession",
+            "CLIENT_BUS_NAME": "IShareSenderBytesSession",
             "PKG_NAME": "ohos.InterConnection.iShare",
+            "MTU_SIZE": 4_194_304u64,
             "TRANS_CAPABILITY": 0,
-            "AUTH_STATE": "",
+            "ROUTE_TYPE": 2,
+            "DEVICE_ID": device_id,
+            "BUSINESS_TYPE": 1,
+            "TRANS_FLAGS": 2,
             "SESSION_KEY": STANDARD.encode(byte_key),
         })
     );
@@ -155,6 +159,13 @@ pub fn send_byte_channel(
     ));
 
     let names_text = names.join("|");
+    // 和参考一致：tag13 是并行的文件名元数据数组，不是单个日期。
+    let metadata = json!({
+        "date_added": vec![-1i64; names.len()],
+        "date_taken": vec![-1i64; names.len()],
+        "detail_time": vec![String::new(); names.len()],
+    })
+    .to_string();
     let command = control::control_command(
         8,
         vec![
@@ -164,7 +175,7 @@ pub fn send_byte_channel(
             },
             Tlv {
                 tag: 13,
-                value: b"2026-12-03".to_vec(),
+                value: metadata.into_bytes(),
             },
         ],
     );

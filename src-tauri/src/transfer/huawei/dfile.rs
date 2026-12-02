@@ -739,14 +739,14 @@ pub fn send_file_channel(
         .write_all(&header)
         .map_err(|e| format!("发送 DFile 文件头失败：{e}"))?;
     wait_for_ack(&mut stream, Duration::from_secs(10))?;
+    crate::dlog::dlog(&format!("huawei-send[{}] 文件头 ACK 已收到", ctx.session_id));
 
     let ack_stream = stream
         .try_clone()
         .map_err(|e| format!("克隆文件通道失败：{e}"))?;
-    let done_sent = Arc::new(AtomicBool::new(false));
     let done_ack = Arc::new(AtomicBool::new(false));
-    let ack_done_sent = done_sent.clone();
     let ack_done = done_ack.clone();
+    let ctx_key = ctx.file_key;
     let _ = std::thread::Builder::new()
         .name("vexto-huawei-dfile-ack".to_string())
         .spawn(move || {
@@ -755,11 +755,23 @@ pub fn send_file_channel(
             loop {
                 match read_frame(&mut ack_stream) {
                     Ok(frame) => match frame.kind {
-                        KIND_DONE_ACK => ack_done.store(true, Ordering::SeqCst),
-                        KIND_ACK if ack_done_sent.load(Ordering::SeqCst) => {
+                        // 接收端（手机）用 kind6 DONE 表示文件收完；发送端回 kind7。
+                        KIND_DONE | KIND_DONE_ACK => {
+                            crate::dlog::dlog(&format!(
+                                "huawei-send DFile kind={} {}",
+                                frame.kind,
+                                control_detail(&ctx_key, &frame.payload)
+                            ));
                             ack_done.store(true, Ordering::SeqCst);
                         }
-                        _ => {}
+                        KIND_CONGESTION => {}
+                        other => {
+                            crate::dlog::dlog(&format!(
+                                "huawei-send DFile 收到帧 kind={other} len={} {}",
+                                frame.payload.len(),
+                                control_detail(&ctx_key, &frame.payload)
+                            ));
+                        }
                     },
                     Err(e) if is_timeout(&e) => {
                         if ack_done.load(Ordering::SeqCst) {
@@ -783,10 +795,14 @@ pub fn send_file_channel(
             return Err("已取消".to_string());
         }
         let id = (index + 1) as u16;
+        crate::dlog::dlog(&format!(
+            "huawei-send[{}] 发送文件 id={id} {} {}B",
+            ctx.session_id, file.name, file.size
+        ));
         let mut source = std::fs::File::open(&file.path)
             .map_err(|e| format!("打开源文件失败 {}：{e}", file.path.display()))?;
         let mut buf = vec![0u8; MAX_DATA_BYTES as usize];
-        let mut seq = 1u32;
+        let mut seq = 0u32;
         let mut sent = 0u64;
         loop {
             if ctx.cancelled.load(Ordering::Relaxed) {
@@ -798,6 +814,14 @@ pub fn send_file_channel(
             if n == 0 {
                 break;
             }
+            let is_last = sent.saturating_add(n as u64) == file.size;
+            let flags = if is_last {
+                3
+            } else if seq == 0 {
+                0
+            } else {
+                1
+            };
             let mut plain = Vec::with_capacity(8 + n);
             plain.extend_from_slice(&id.to_be_bytes());
             plain.extend_from_slice(&seq.to_be_bytes());
@@ -812,9 +836,9 @@ pub fn send_file_channel(
             payload.extend_from_slice(&sealed);
             let frame = Frame {
                 kind: KIND_DATA,
-                flags: 0,
+                flags,
                 session: 0,
-                transaction: 0,
+                transaction: 1,
                 payload,
             };
             stream
@@ -857,13 +881,7 @@ pub fn send_file_channel(
         });
     }
 
-    let ids = ids_payload(&(1..=ctx.files.len() as u16).collect::<Vec<_>>());
-    let done = build_control_frame(KIND_DONE, 0, 0, 1, &ids, &ctx.file_key)?;
-    stream
-        .write_all(&done)
-        .map_err(|e| format!("发送 DFile DONE 失败：{e}"))?;
-    done_sent.store(true, Ordering::SeqCst);
-
+    // 手机作为接收端发 kind6 DONE；发送端等它，再回 kind7 DONE_ACK。
     let done_deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < done_deadline {
         if ctx.cancelled.load(Ordering::Relaxed) {
@@ -875,8 +893,16 @@ pub fn send_file_channel(
         std::thread::sleep(Duration::from_millis(100));
     }
     if !done_ack.load(Ordering::SeqCst) {
-        return Err("手机未确认文件完成".to_string());
+        return Err("等待手机 DONE 超时".to_string());
     }
+    let ack = build_control_frame(KIND_DONE_ACK, 0, 0, 1, &[], &ctx.file_key)?;
+    stream
+        .write_all(&ack)
+        .map_err(|e| format!("发送 DONE_ACK 失败：{e}"))?;
+    crate::dlog::dlog(&format!(
+        "huawei-send[{}] 收到手机 DONE，已回 DONE_ACK",
+        ctx.session_id
+    ));
 
     state::set_active_progress(&ctx.session_id, sent_total, total_expected);
     emit_send_progress(
@@ -891,11 +917,34 @@ pub fn send_file_channel(
     Ok(sent_files)
 }
 
+fn control_detail(key: &[u8; 32], payload: &[u8]) -> String {
+    let Ok(plain) = crypto::open_dfile(key, payload) else {
+        return "解密失败".to_string();
+    };
+    let Ok(inner) = parse_control_plain(&plain) else {
+        return format!("明文 {}B", plain.len());
+    };
+    let text: String = String::from_utf8_lossy(&inner.payload)
+        .chars()
+        .take(120)
+        .collect();
+    format!(
+        "inner_kind={} tx={} payload={text}",
+        inner.kind, inner.transaction
+    )
+}
+
 fn wait_for_ack(stream: &mut TcpStream, timeout: Duration) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         match read_frame(stream) {
             Ok(frame) if frame.kind == KIND_ACK => return Ok(()),
+            Ok(frame) if frame.kind == 10 => {
+                return Err(format!(
+                    "手机拒绝文件通道（kind10，{} 字节）",
+                    frame.payload.len()
+                ));
+            }
             Ok(_) => continue,
             Err(e) if is_timeout(&e) => continue,
             Err(e) => return Err(e),
