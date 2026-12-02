@@ -280,11 +280,23 @@ export function useTransfer({ toast, setView, setSub }) {
         notice(t("main.hwNotReady"), true);
         return;
       }
-      // S1：发现与列表先落地，真实发送在下一阶段接入。
-      notice(t("main.hwSendSoon"), true);
-      return;
+      if (paths.length > 16) {
+        notice(t("main.hwLimitFiles"), true);
+        return;
+      }
+      await refreshPickSizes();
+      const sizes = pickSizes.value || [];
+      const fourGiB = 4 * 1024 * 1024 * 1024;
+      const sixteenGiB = 16 * 1024 * 1024 * 1024;
+      if (sizes.some((size) => size > fourGiB)) {
+        notice(t("main.hwLimitFileSize"), true);
+        return;
+      }
+      if (sizes.reduce((sum, size) => sum + size, 0) > sixteenGiB) {
+        notice(t("main.hwLimitTotal"), true);
+        return;
+      }
     }
-    clearPick();
     const target = peer.fingerprint || peer.ip + ":" + peer.port;
     try {
       notice(t("main.sendingFiles", { n: paths.length }));
@@ -294,6 +306,7 @@ export function useTransfer({ toast, setView, setSub }) {
         pin: peer.pin || undefined,
         source,
       });
+      clearPick();
     } catch (e) {
       notice(t("main.sendFailed", { message: errText(e) }), true);
     }

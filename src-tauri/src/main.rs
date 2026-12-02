@@ -3199,7 +3199,7 @@ fn transfer_send(
 /// 取消一次发送（接收侧取消是对方在自己界面上点）。
 #[tauri::command]
 fn transfer_cancel_send(session_id: String) -> Result<(), String> {
-    transfer::send::cancel_send(&session_id)
+    transfer::hub::cancel_send(&session_id)
 }
 
 /// 系统文件选择对话框（多选）。发送入口。

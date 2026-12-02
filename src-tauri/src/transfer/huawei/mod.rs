@@ -18,6 +18,7 @@ pub mod crypto;
 pub mod dfile;
 pub mod discovery;
 pub mod identity;
+pub mod send;
 pub mod softbus;
 pub mod state;
 pub mod tlv;

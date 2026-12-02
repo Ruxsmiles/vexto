@@ -210,7 +210,7 @@ pub(crate) fn open_mode2(
     crypto::open_session_any(session_key, nonce, ciphertext)
 }
 
-fn send_control(
+pub(crate) fn send_control(
     stream: &mut TcpStream,
     device_hash: &[u8; 16],
     session_key: &[u8; 32],
@@ -262,7 +262,7 @@ pub(crate) fn split_command(plain: &[u8]) -> Result<(u64, Vec<Tlv>), String> {
     Ok((command.tag, fields))
 }
 
-fn is_peer_cancel(fields: &[Tlv]) -> bool {
+pub(crate) fn is_peer_cancel(fields: &[Tlv]) -> bool {
     let Some(raw) = tlv::get(fields, 1) else {
         return false;
     };
@@ -597,6 +597,42 @@ pub fn parse_offer(items: &[Tlv]) -> Option<Offer> {
     })
 }
 
+fn varint_value(value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    tlv::write_varint(value, &mut out);
+    out
+}
+
+/// 发送方向的 cmd7 offer；与 `parse_offer` 的 tag 一一对应。
+pub(crate) fn build_offer(offer: &Offer) -> Vec<Tlv> {
+    vec![
+        Tlv {
+            tag: 1,
+            value: varint_value(offer.send_type),
+        },
+        Tlv {
+            tag: 2,
+            value: offer.display_name.as_bytes().to_vec(),
+        },
+        Tlv {
+            tag: 3,
+            value: varint_value(offer.count),
+        },
+        Tlv {
+            tag: 4,
+            value: varint_value(offer.total_bytes),
+        },
+        Tlv {
+            tag: 6,
+            value: varint_value(offer.file_count),
+        },
+        Tlv {
+            tag: 7,
+            value: offer.extensions.as_bytes().to_vec(),
+        },
+    ]
+}
+
 /// 预览命令 tag 11：文件名用 `|` 连接。
 pub fn parse_preview_names(items: &[Tlv]) -> Vec<String> {
     let Some(raw) = tlv::get(items, 11) else {
@@ -683,11 +719,37 @@ fn parse_json_payload(payload: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(&payload[..end]).map_err(|e| format!("opening JSON 解析失败：{e}"))
 }
 
-fn opening_ack(identity: &HwIdentity, phone_id: &str, req_id: &str) -> Vec<u8> {
+/// 发起方 opening（发送方向）：seq=1、flags=0，DEVICE_ID 与 PEER_NETWORK_ID
+/// 都是本机 protocol_v2 id，REQ_ID 固定 "0"（协议事实）。
+pub(crate) fn build_send_opening(identity: &HwIdentity) -> Vec<u8> {
     let text = json!({
         "CODE": 4,
         "DEVICE_ID": identity.device_id,
-        "PEER_NETWORK_ID": phone_id,
+        "PEER_NETWORK_ID": identity.device_id,
+        "PKG_NAME": "ohos.InterConnection.iShare",
+        "SRC_BUS_NAME": "IShareEcologyAuthSession",
+        "DST_BUS_NAME": "IShareEcologyAuthSession",
+        "REQ_ID": "0",
+        "API_VERSION": 2,
+        "MTU_SIZE": 39968,
+        "ROUTE_TYPE": 2,
+    })
+    .to_string();
+    let mut bytes = text.into_bytes();
+    bytes.push(0);
+    bytes
+}
+
+fn opening_ack(identity: &HwIdentity, phone_id: &str, req_id: &str) -> Vec<u8> {
+    build_opening(identity, phone_id, req_id)
+}
+
+/// 发起方 opening（发送方向）与接收方 ACK 的字段形状相同，按协议事实复用。
+pub(crate) fn build_opening(identity: &HwIdentity, peer_id: &str, req_id: &str) -> Vec<u8> {
+    let text = json!({
+        "CODE": 4,
+        "DEVICE_ID": identity.device_id,
+        "PEER_NETWORK_ID": peer_id,
         "API_VERSION": 2,
         "PKG_NAME": "ohos.InterConnection.iShare",
         "SRC_BUS_NAME": "IShareEcologyAuthSession",
@@ -702,7 +764,7 @@ fn opening_ack(identity: &HwIdentity, phone_id: &str, req_id: &str) -> Vec<u8> {
     bytes
 }
 
-fn parse_capability(body: &[u8]) -> Result<u8, String> {
+pub(crate) fn parse_capability(body: &[u8]) -> Result<u8, String> {
     let outer = tlv::parse(body)?;
     let inner_raw = tlv::get(&outer, 2).ok_or("能力请求缺少 TLV2")?;
     let inner = tlv::parse(inner_raw)?;
@@ -714,7 +776,7 @@ fn parse_capability(body: &[u8]) -> Result<u8, String> {
     Ok(tlv::read_varint(value, &mut pos).unwrap_or(0) as u8)
 }
 
-fn public_key_body(tag: u64, der: &[u8]) -> Vec<u8> {
+pub(crate) fn public_key_body(tag: u64, der: &[u8]) -> Vec<u8> {
     tlv::encode(&[Tlv {
         tag: 6,
         value: tlv::encode(&[Tlv {
@@ -724,7 +786,7 @@ fn public_key_body(tag: u64, der: &[u8]) -> Vec<u8> {
     }])
 }
 
-fn parse_public_key(body: &[u8], tag: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn parse_public_key(body: &[u8], tag: u64) -> Result<Vec<u8>, String> {
     let outer = tlv::parse(body)?;
     let inner_raw = tlv::get(&outer, 6).ok_or("公钥帧缺少 TLV6")?;
     let inner = tlv::parse(inner_raw)?;

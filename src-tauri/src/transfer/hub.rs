@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use crate::config;
 use crate::transfer::backend::{ActiveTransfer, IncomingRequest, Peer, RespondError, TransferHandle};
 use crate::transfer::receive::{ProtocolState, ReceiveProtocol};
-use crate::transfer::{huawei, server, HUAWEI_SESSION_PREFIX};
+use crate::transfer::{
+    huawei, is_huawei_session, server, HUAWEI_SEND_PREFIX,
+};
 
 fn protocols() -> [&'static dyn ReceiveProtocol; 2] {
     [&server::BACKEND, &huawei::BACKEND]
@@ -113,7 +115,9 @@ pub fn send(
     pin: Option<String>,
 ) -> Result<TransferHandle, String> {
     match source {
-        "huawei" => Err("华为分享发送将在下一阶段启用".to_string()),
+        "huawei" => huawei::send::send_files(target, files).map(|session_id| TransferHandle {
+            session_id,
+        }),
         "" | "localsend" => crate::transfer::backend::TransferBackend::send(
             &server::BACKEND,
             target,
@@ -124,8 +128,17 @@ pub fn send(
     }
 }
 
+/// 取消一次发送：`hws-` 走华为，其余仍走 LocalSend。
+pub fn cancel_send(session_id: &str) -> Result<(), String> {
+    if session_id.starts_with(HUAWEI_SEND_PREFIX) {
+        huawei::send::cancel_send(session_id)
+    } else {
+        crate::transfer::send::cancel_send(session_id)
+    }
+}
+
 fn protocol_for(session_id: &str) -> &'static dyn ReceiveProtocol {
-    if session_id.starts_with(HUAWEI_SESSION_PREFIX) {
+    if is_huawei_session(session_id) {
         &huawei::BACKEND
     } else {
         &server::BACKEND
@@ -158,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn huawei_send_is_not_wired_in_s1() {
-        assert!(send("huawei", "hw:any", &[], None).is_err());
+    fn huawei_send_requires_known_device() {
+        assert!(send("huawei", "hw:missing", &[], None).is_err());
     }
 }

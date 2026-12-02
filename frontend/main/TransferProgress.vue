@@ -57,7 +57,8 @@ const statText = computed(() => {
   const cur = s.value;
   const p = totalPct.value;
   if (!cur) return "";
-  if (st.value === "preparing") return t("main.tpPreparingShort");
+  if (st.value === "preparing")
+    return cur.message || t("main.tpPreparingShort");
   if (st.value === "done") return t("main.tpDoneShort");
   if (st.value === "cancelled") return t("main.tpCancelled");
   if (st.value === "failed") {

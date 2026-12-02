@@ -43,3 +43,10 @@ pub const TRANSFER_PORT: u16 = 53317;
 /// 华为分享会话 id 前缀。进度快照按前缀分流：`server::emit` 不把
 /// `hw-` 会话记进 LocalSend 的传输列表。
 pub const HUAWEI_SESSION_PREFIX: &str = "hw-";
+/// 华为分享发送会话前缀；接收仍是 `hw-`。
+pub const HUAWEI_SEND_PREFIX: &str = "hws-";
+
+/// 华为分享的接收或发送会话。
+pub fn is_huawei_session(session_id: &str) -> bool {
+    session_id.starts_with(HUAWEI_SESSION_PREFIX) || session_id.starts_with(HUAWEI_SEND_PREFIX)
+}

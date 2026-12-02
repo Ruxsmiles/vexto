@@ -176,10 +176,7 @@ pub(crate) fn emit(evt: TransferEvent) {
         }
         // 华为分享的进度由它自己的状态表维护；这里只记 LocalSend 的快照，
         // 否则 `hw-` 会话会混进互传页的传输列表。
-        if !view
-            .session_id
-            .starts_with(crate::transfer::HUAWEI_SESSION_PREFIX)
-        {
+        if !crate::transfer::is_huawei_session(&view.session_id) {
             record_progress(view);
         }
     }
