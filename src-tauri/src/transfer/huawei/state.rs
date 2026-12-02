@@ -57,6 +57,7 @@ struct Globals {
     threads: Mutex<Vec<JoinHandle<()>>>,
     identity: Mutex<Option<Arc<identity::HwIdentity>>>,
     probe: Mutex<Option<discovery::DiscoveryCtx>>,
+    probe_tx: Mutex<Option<Sender<discovery::ProbeRequest>>>,
 }
 
 static GLOBALS: OnceLock<Globals> = OnceLock::new();
@@ -75,6 +76,7 @@ fn globals() -> &'static Globals {
         threads: Mutex::new(Vec::new()),
         identity: Mutex::new(None),
         probe: Mutex::new(None),
+        probe_tx: Mutex::new(None),
     })
 }
 
@@ -93,6 +95,15 @@ pub fn devices() -> Vec<HuaweiDevice> {
 /// 主动探测需要的本机广告上下文；服务未启动时为 `None`。
 pub fn probe_context() -> Option<discovery::DiscoveryCtx> {
     lock(&globals().probe).clone()
+}
+
+/// 把探测请求交给接收 UDP 线程，让它用已绑定的 5684 源端口发包。
+pub fn send_probe_request(request: discovery::ProbeRequest) -> Result<(), String> {
+    let sender = lock(&globals().probe_tx).clone();
+    sender
+        .ok_or_else(|| "华为分享服务未启动".to_string())?
+        .send(request)
+        .map_err(|_| "华为分享发现线程已退出".to_string())
 }
 
 pub fn identity() -> Option<Arc<identity::HwIdentity>> {
@@ -289,9 +300,11 @@ pub fn start_service(cfg: &config::Config) -> Result<(), String> {
 
     let udp_running = running.clone();
     *lock(&globals().probe) = Some(ctx.clone());
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel();
+    *lock(&globals().probe_tx) = Some(probe_tx);
     let udp_thread = thread::Builder::new()
         .name("vexto-huawei-udp".to_string())
-        .spawn(move || discovery::run_udp(udp, ctx, udp_running))
+        .spawn(move || discovery::run_udp(udp, ctx, udp_running, probe_rx))
         .map_err(|e| format!("启动华为分享发现线程失败：{e}"))?;
 
     let tcp_running = running.clone();
@@ -329,6 +342,7 @@ pub fn stop_service() -> Result<(), String> {
     }
     *lock(&globals().identity) = None;
     *lock(&globals().probe) = None;
+    *lock(&globals().probe_tx) = None;
     lock(&globals().devices).clear();
     lock(&globals().active).clear();
     lock(&globals().pending).clear();

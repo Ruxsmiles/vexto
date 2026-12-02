@@ -76,6 +76,7 @@ export function useTransfer({ toast, setView, setSub }) {
   let unlisten = [];
   let hsArmTimer = null;
   let hwProbeTimer = null;
+  let hwProbeTick = 0;
   let hwProbing = false;
 
   function notice(msg, danger) {
@@ -92,11 +93,14 @@ export function useTransfer({ toast, setView, setSub }) {
     }
   }
 
-  async function probeHuawei(silent) {
+  async function probeHuawei(silent, full = false) {
     if (hwProbing) return;
     hwProbing = true;
     try {
-      await invoke("transfer_huawei_probe", { timeoutMs: 1500 });
+      await invoke("transfer_huawei_probe", {
+        timeoutMs: 1500,
+        full: !!full,
+      });
       await refreshPeers();
     } catch (e) {
       if (!silent) notice(t("main.refreshFailed", { message: errText(e) }), true);
@@ -114,7 +118,11 @@ export function useTransfer({ toast, setView, setSub }) {
 
   function startHwProbe() {
     stopHwProbe();
-    hwProbeTimer = setInterval(() => probeHuawei(true), 5000);
+    hwProbeTick = 0;
+    hwProbeTimer = setInterval(() => {
+      hwProbeTick += 1;
+      probeHuawei(true, hwProbeTick % 4 === 0);
+    }, 5000);
   }
 
   async function refreshLocalInfo() {
@@ -295,7 +303,7 @@ export function useTransfer({ toast, setView, setSub }) {
     try {
       await invoke("transfer_refresh");
       notice(t("main.refreshingPeers"));
-      await probeHuawei(true);
+      await probeHuawei(true, true);
     } catch (e) {
       notice(t("main.refreshFailed", { message: errText(e) }), true);
     }
@@ -735,7 +743,7 @@ export function useTransfer({ toast, setView, setSub }) {
       await hsLoad(1);
     } else if (sub === "send") {
       await refreshPeers();
-      await probeHuawei(true);
+      await probeHuawei(true, true);
       startHwProbe();
     }
   }

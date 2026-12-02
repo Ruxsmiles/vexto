@@ -100,9 +100,9 @@ pub fn peers() -> Vec<Peer> {
     out
 }
 
-/// 主动探测华为设备；返回探测后的快照。
-pub fn probe_huawei(timeout_ms: Option<u64>) -> Vec<huawei::HuaweiDevice> {
-    huawei::discovery::probe_devices(timeout_ms)
+/// 主动探测华为设备；返回探测后的快照。`full` 会扫描本机各私网网段的 /24。
+pub fn probe_huawei(timeout_ms: Option<u64>, full: bool) -> Vec<huawei::HuaweiDevice> {
+    huawei::discovery::probe_devices(timeout_ms, full)
 }
 
 /// 发送入口：按来源协议分发。华为发送在后续阶段接入。

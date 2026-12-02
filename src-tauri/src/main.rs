@@ -3302,8 +3302,11 @@ fn transfer_huawei_devices() -> Vec<transfer::huawei::HuaweiDevice> {
 
 /// 主动探测局域网内的华为设备（发送页刷新/定时器）。
 #[tauri::command]
-fn transfer_huawei_probe(timeout_ms: Option<u64>) -> Vec<transfer::huawei::HuaweiDevice> {
-    transfer::hub::probe_huawei(timeout_ms)
+fn transfer_huawei_probe(
+    timeout_ms: Option<u64>,
+    full: Option<bool>,
+) -> Vec<transfer::huawei::HuaweiDevice> {
+    transfer::hub::probe_huawei(timeout_ms, full.unwrap_or(false))
 }
 
 /// 各接收协议的运行状态（互传页与设置页状态行共用）。
