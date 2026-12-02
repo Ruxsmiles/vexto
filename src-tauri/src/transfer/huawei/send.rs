@@ -441,15 +441,12 @@ fn send_after_confirm(
         .map(|file| file.name.clone())
         .collect();
     let byte_conn = connect_media(plan.ip, byte_port)?;
-    let _byte_stream = bytes::send_byte_channel(
+    let mut byte_stream = bytes::open_byte_channel(
         byte_conn,
         *key,
         byte_key,
         plan.identity.device_id.clone(),
-        plan.identity.device_hash,
-        &names,
     )?;
-    log(sid, "bytes 预览已确认");
 
     let mut file_key = [0u8; 32];
     rng.fill_bytes(&mut file_key);
@@ -484,6 +481,19 @@ fn send_after_confirm(
     )?;
     log(sid, &format!("文件端口 {file_port}"));
 
+    let file_conn = connect_media(plan.ip, file_port)?;
+    let file_stream = dfile::open_file_transport(file_conn, sid)?;
+    // 参考实现：文件通道与 DFile Settings 就绪后再发预览，手机会给
+    // 目标文件注册保存回调；提前发会导致 file name fail / 保存失败。
+    bytes::send_preview(
+        &mut byte_stream,
+        *key,
+        byte_key,
+        plan.identity.device_hash,
+        &names,
+    )?;
+    log(sid, "bytes 预览已确认");
+
     let stop = Arc::new(AtomicBool::new(false));
     let control_stream = stream
         .try_clone()
@@ -496,9 +506,8 @@ fn send_after_confirm(
         sid.clone(),
     );
 
-    let file_conn = connect_media(plan.ip, file_port)?;
     let result = dfile::send_file_channel(
-        file_conn,
+        file_stream,
         dfile::SendFileCtx {
             session_id: sid.clone(),
             files: plan

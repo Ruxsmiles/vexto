@@ -686,11 +686,8 @@ pub fn build_file_header(files: &[SendFile]) -> Vec<u8> {
     out
 }
 
-/// 发送端文件通道：Settings → 文件头 → DATA → DONE。
-pub fn send_file_channel(
-    mut stream: TcpStream,
-    ctx: SendFileCtx,
-) -> Result<Vec<SentFile>, String> {
+/// 先打开文件通道并完成 Settings；bytes 预览要等这里就绪后再发。
+pub fn open_file_transport(mut stream: TcpStream, session_id: &str) -> Result<TcpStream, String> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_write_timeout(Some(FILE_TIMEOUT));
     let _ = stream.set_read_timeout(Some(FILE_READ_POLL));
@@ -713,9 +710,8 @@ pub fn send_file_channel(
             Ok(frame) if frame.kind == KIND_SETTINGS => {
                 if let Ok(values) = parse_settings(&frame.payload) {
                     crate::dlog::dlog(&format!(
-                        "huawei-send[{}] DFile Settings MTU={} conn={} headerEnc={} caps=0x{:X}",
-                        ctx.session_id, values.mtu, values.connection_type,
-                        values.header_enc, values.caps_check
+                        "huawei-send[{session_id}] DFile Settings MTU={} conn={} headerEnc={} caps=0x{:X}",
+                        values.mtu, values.connection_type, values.header_enc, values.caps_check
                     ));
                 }
                 break;
@@ -725,6 +721,17 @@ pub fn send_file_channel(
             Err(e) => return Err(e),
         }
     }
+    Ok(stream)
+}
+
+/// 发送端文件通道（Settings 已由 `open_file_transport` 完成）：文件头 → DATA → DONE。
+pub fn send_file_channel(
+    mut stream: TcpStream,
+    ctx: SendFileCtx,
+) -> Result<Vec<SentFile>, String> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(FILE_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(FILE_READ_POLL));
 
     let header_payload = build_file_header(&ctx.files);
     let header = build_control_frame(

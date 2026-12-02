@@ -116,14 +116,12 @@ pub fn receive_byte_channel(
     Ok(())
 }
 
-/// 发送端的 bytes 通道：握手 → 预览(cmd8) → previewOK，成功后把连接交给调用方保持。
-pub fn send_byte_channel(
+/// 打开发送端 bytes 通道：只做 module6 握手，预览要等文件通道就绪后再发。
+pub fn open_byte_channel(
     mut stream: TcpStream,
     session_key: [u8; 32],
     byte_key: [u8; 32],
     device_id: String,
-    device_hash: [u8; 16],
-    names: &[String],
 ) -> Result<TcpStream, String> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(BYTES_TIMEOUT));
@@ -157,7 +155,17 @@ pub fn send_byte_channel(
         "huawei-send bytes 握手应答：{}",
         String::from_utf8_lossy(trim_nul(&ack))
     ));
+    Ok(stream)
+}
 
+/// 文件通道与 DFile Settings 就绪后，发送 cmd8 预览并等待 previewOK。
+pub fn send_preview(
+    stream: &mut TcpStream,
+    session_key: [u8; 32],
+    byte_key: [u8; 32],
+    device_hash: [u8; 16],
+    names: &[String],
+) -> Result<(), String> {
     let names_text = names.join("|");
     // 和参考一致：tag13 是并行的文件名元数据数组，不是单个日期。
     let metadata = json!({
@@ -187,20 +195,33 @@ pub fn send_byte_channel(
     let mut payload = Vec::with_capacity(nonce.len() + cipher.len());
     payload.extend_from_slice(&nonce);
     payload.extend_from_slice(&cipher);
-    write_bytes_frame(&mut stream, 0, &payload)?;
+    write_bytes_frame(stream, 0, &payload)?;
 
-    let (_flags, data) = read_bytes_frame(&mut stream)?;
-    let (_, reply) = crypto::open_session_try(&byte_key, &data)?;
-    let envelope = control::parse_envelope(&reply)?;
-    let command_plain = control::open_mode2(&envelope.meta, &envelope.cipher, &session_key)?;
-    let (number, fields) = control::split_command(&command_plain)?;
-    let confirmed = super::tlv::get(&fields, 8)
-        .map(|value| String::from_utf8_lossy(value).contains("previewOK"))
-        .unwrap_or(false);
-    if number != 1 || !confirmed {
-        return Err("手机未确认文件预览".to_string());
+    // 手机可能先发头像通知（command1/tag15）再发 previewOK；最多读 4 帧。
+    for _ in 0..4 {
+        let (_flags, data) = read_bytes_frame(stream)?;
+        let (_, reply) = crypto::open_session_try(&byte_key, &data)?;
+        let envelope = control::parse_envelope(&reply)?;
+        let command_plain = control::open_mode2(&envelope.meta, &envelope.cipher, &session_key)?;
+        let (number, fields) = control::split_command(&command_plain)?;
+        if number == 1 {
+            if super::tlv::get(&fields, 8)
+                .map(|value| String::from_utf8_lossy(value).contains("previewOK"))
+                .unwrap_or(false)
+            {
+                return Ok(());
+            }
+            if super::tlv::get(&fields, 15).is_some() {
+                crate::dlog::dlog("huawei-send bytes 预览前收到手机头像通知，忽略");
+                continue;
+            }
+        }
+        crate::dlog::dlog(&format!(
+            "huawei-send bytes 预览响应 command={number} fields={}",
+            fields.len()
+        ));
     }
-    Ok(stream)
+    Err("手机未确认文件预览".to_string())
 }
 
 fn decode_key(value: Option<&str>) -> Result<[u8; 32], String> {
