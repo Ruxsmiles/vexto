@@ -672,18 +672,35 @@ pub struct SentFile {
     pub size: u64,
 }
 
-pub fn build_file_header(files: &[SendFile]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&(files.len() as u16).to_be_bytes());
+/// 文件头可超过 1400 字节；按参考实现分片，每片都以总文件数开头。
+pub fn build_file_headers(files: &[SendFile]) -> Vec<Vec<u8>> {
+    let count = files.len() as u16;
+    let mut chunks = Vec::new();
+    let mut current = count.to_be_bytes().to_vec();
     for (index, file) in files.iter().enumerate() {
         let id = (index + 1) as u16;
         let name = file.name.as_bytes();
-        out.extend_from_slice(&id.to_be_bytes());
-        out.extend_from_slice(&file.size.to_be_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_be_bytes());
-        out.extend_from_slice(name);
+        let mut unit = Vec::with_capacity(12 + name.len());
+        unit.extend_from_slice(&id.to_be_bytes());
+        unit.extend_from_slice(&file.size.to_be_bytes());
+        unit.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        unit.extend_from_slice(name);
+        if current.len() + unit.len() > 1400 {
+            chunks.push(current);
+            current = count.to_be_bytes().to_vec();
+        }
+        current.extend_from_slice(&unit);
     }
-    out
+    chunks.push(current);
+    chunks
+}
+
+/// 单测/单文件场景的简化入口。
+pub fn build_file_header(files: &[SendFile]) -> Vec<u8> {
+    build_file_headers(files)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
 }
 
 /// 先打开文件通道并完成 Settings；bytes 预览要等这里就绪后再发。
@@ -733,19 +750,25 @@ pub fn send_file_channel(
     let _ = stream.set_write_timeout(Some(FILE_TIMEOUT));
     let _ = stream.set_read_timeout(Some(FILE_READ_POLL));
 
-    let header_payload = build_file_header(&ctx.files);
-    let header = build_control_frame(
-        KIND_FILE_HEADER,
-        0,
-        0,
-        1,
-        &header_payload,
+    for header_payload in build_file_headers(&ctx.files) {
+        let header = build_control_frame(
+            KIND_FILE_HEADER,
+            0,
+            0,
+            1,
+            &header_payload,
+            &ctx.file_key,
+        )?;
+        stream
+            .write_all(&header)
+            .map_err(|e| format!("发送 DFile 文件头失败：{e}"))?;
+    }
+    wait_for_header_acks(
+        &mut stream,
         &ctx.file_key,
+        ctx.files.len(),
+        Duration::from_secs(10),
     )?;
-    stream
-        .write_all(&header)
-        .map_err(|e| format!("发送 DFile 文件头失败：{e}"))?;
-    wait_for_ack(&mut stream, Duration::from_secs(10))?;
     crate::dlog::dlog(&format!("huawei-send[{}] 文件头 ACK 已收到", ctx.session_id));
 
     let ack_stream = stream
@@ -941,11 +964,34 @@ fn control_detail(key: &[u8; 32], payload: &[u8]) -> String {
     )
 }
 
-fn wait_for_ack(stream: &mut TcpStream, timeout: Duration) -> Result<(), String> {
+fn wait_for_header_acks(
+    stream: &mut TcpStream,
+    file_key: &[u8; 32],
+    count: usize,
+    timeout: Duration,
+) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
+    let mut seen = std::collections::HashSet::new();
     while Instant::now() < deadline {
         match read_frame(stream) {
-            Ok(frame) if frame.kind == KIND_ACK => return Ok(()),
+            Ok(frame) if frame.kind == KIND_ACK => {
+                if let Ok(plain) = crypto::open_dfile(file_key, &frame.payload) {
+                    if let Ok(inner) = parse_control_plain(&plain) {
+                        let mut pos = 0usize;
+                        while pos + 2 <= inner.payload.len() {
+                            let id = u16::from_be_bytes([
+                                inner.payload[pos],
+                                inner.payload[pos + 1],
+                            ]);
+                            seen.insert(id);
+                            pos += 2;
+                        }
+                    }
+                }
+                if seen.len() >= count {
+                    return Ok(());
+                }
+            }
             Ok(frame) if frame.kind == 10 => {
                 return Err(format!(
                     "手机拒绝文件通道（kind10，{} 字节）",
@@ -1173,6 +1219,23 @@ mod tests {
         assert_eq!(entries[0].name, "a.txt");
         assert_eq!(entries[1].id, 2);
         assert_eq!(entries[1].size, 10);
+    }
+
+    #[test]
+    fn file_headers_fragment_for_many_long_names() {
+        let files: Vec<SendFile> = (0..16)
+            .map(|index| SendFile {
+                path: PathBuf::from(format!("f{index}.bin")),
+                name: format!("file-{index}-{}", "x".repeat(100)),
+                size: 10,
+            })
+            .collect();
+        let chunks = build_file_headers(&files);
+        assert!(chunks.len() > 1);
+        for chunk in &chunks {
+            assert!(chunk.len() <= 1400);
+            assert_eq!(u16::from_be_bytes([chunk[0], chunk[1]]), 16);
+        }
     }
 
     #[test]

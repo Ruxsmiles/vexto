@@ -484,6 +484,16 @@ export function useTransfer({ toast, setView, setSub }) {
       };
       sessions.value = [...sessions.value, s];
       if (sessions.value.length > 4) sessions.value = sessions.value.slice(1);
+      // 事件里没有 peer；只从快照补名字，不覆盖实时进度。
+      invoke("transfer_active")
+        .then((list) => {
+          const active = (list || []).find((item) => item.session_id === sid);
+          if (active && active.peer && !s.peer) {
+            s.peer = active.peer;
+            if (tpOpen.value) tpRender();
+          }
+        })
+        .catch(() => {});
       if (dismissed !== sid) {
         dismissed = null;
         renderTpWith(s);
