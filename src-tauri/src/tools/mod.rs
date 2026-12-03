@@ -16,6 +16,8 @@ pub mod about;
 pub mod clipboard;
 pub mod download;
 pub mod general;
+pub mod mail;
+pub mod notes;
 pub mod registry;
 pub mod screenshot;
 pub mod transfer;

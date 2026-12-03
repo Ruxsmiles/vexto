@@ -59,6 +59,14 @@ const Icons = (function () {
     clipboard:
       '<rect x="5" y="4.5" width="14" height="16.5" rx="2"/>' +
       '<path d="M9 4.5V3h6v1.5"/><path d="M9 10h6M9 13.5h6M9 17h4"/>',
+    // 便签：折角便签 + 两行文本
+    note:
+      '<path d="M6 3h9l4 4v14H6z"/>' +
+      '<path d="M15 3v5h5"/><path d="M9 12h7M9 16h5"/>',
+    // 邮件：信封
+    mail:
+      '<rect x="3" y="5" width="18" height="14" rx="2"/>' +
+      '<path d="m3 7 9 6 9-6"/>',
     // 齿轮：外圈 + 8 齿（参考用户给的设计稿重新绘制，见 ADR-054）
     gear:
       '<path d="M10.72 2.89 L13.28 2.89 L13.25 5.72 L17.54 4.65 L19.35 6.46 ' +

@@ -608,6 +608,10 @@
   "window.settings": "Vexto 設定",
   "schema.tool.clipboard.name": "クリップボード",
   "schema.tool.clipboard.desc": "本機のクリップボードのテキストを記録し、閲覧・翻訳できます",
+  "schema.tool.notes.name": "メモ",
+  "schema.tool.notes.desc": "すばやくメモを記録、自動保存",
+  "schema.tool.mail.name": "メール",
+  "schema.tool.mail.desc": "アカウント設定後に送受信",
   "schema.section.clipboard.general.name": "一般",
   "schema.field.clipboard.clipboard_history_enabled.label": "クリップボード履歴を記録",
   "schema.field.clipboard.clipboard_history_enabled.help": "オフにすると新しい記録は追加されません。既存の記録は残ります",
@@ -619,5 +623,9 @@
   "status.line.clipboardRecordingOff": "記録していません",
   "status.line.clipboardPaused": "一時停止中",
   "status.line.clipboardStopped": "有効 · リスナー停止中",
-  "status.line.clipboardRunning": "監視中 · %{n} 件記録済み"
+  "status.line.clipboardRunning": "監視中 · %{n} 件記録済み",
+  "status.line.notesOff": "無効",
+  "status.line.notesReady": "有効",
+  "status.line.mailOff": "無効",
+  "status.line.mailNoAccount": "アカウント未設定"
 }

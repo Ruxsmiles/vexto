@@ -9,6 +9,8 @@ export const MAIN_TOOLS = [
   { id: "download", icon: "download", labelKey: "main.navDownload" },
   { id: "transfer", icon: "transfer", labelKey: "main.navTransfer" },
   { id: "clipboard", icon: "clipboard", labelKey: "main.navClipboard" },
+  { id: "notes", icon: "note", labelKey: "main.navNotes" },
+  { id: "mail", icon: "mail", labelKey: "main.navMail" },
 ];
 
 /* 工具启用状态：list_tools 只用来取 enabled。

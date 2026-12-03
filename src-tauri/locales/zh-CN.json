@@ -608,6 +608,10 @@
   "window.settings": "Vexto 设置",
   "schema.tool.clipboard.name": "剪贴板",
   "schema.tool.clipboard.desc": "记录本机剪贴板文本，可查看和翻译",
+  "schema.tool.notes.name": "便签",
+  "schema.tool.notes.desc": "快速记录便签，自动保存",
+  "schema.tool.mail.name": "邮件",
+  "schema.tool.mail.desc": "配置邮箱后收发邮件",
   "schema.section.clipboard.general.name": "通用",
   "schema.field.clipboard.clipboard_history_enabled.label": "记录剪贴板历史",
   "schema.field.clipboard.clipboard_history_enabled.help": "关闭后不再新增记录，已有记录保留",
@@ -619,5 +623,9 @@
   "status.line.clipboardRecordingOff": "未记录剪贴板",
   "status.line.clipboardPaused": "已暂停记录",
   "status.line.clipboardStopped": "已启用 · 监听未运行",
-  "status.line.clipboardRunning": "监听中 · 已记录 %{n} 条"
+  "status.line.clipboardRunning": "监听中 · 已记录 %{n} 条",
+  "status.line.notesOff": "未启用",
+  "status.line.notesReady": "已启用",
+  "status.line.mailOff": "未启用",
+  "status.line.mailNoAccount": "未配置账号"
 }

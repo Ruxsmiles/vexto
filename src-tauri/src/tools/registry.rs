@@ -3,7 +3,7 @@
 //! 加一个新工具就两件事：①在 `src/tools/` 下实现 `Tool` ②在这个文件里加一行。
 //! 托盘、设置页左侧列表、模块开关、状态摘要全部从这里读，前端零改动（ADR-015）。
 
-use super::{about::About, clipboard::Clipboard, download::Download, general::General, screenshot::Screenshot, transfer::Transfer, Tool};
+use super::{about::About, clipboard::Clipboard, download::Download, general::General, mail::Mail, notes::Notes, screenshot::Screenshot, transfer::Transfer, Tool};
 use super::translate_tool::Translate;
 
 /// 所有工具，按设置页左侧列表的顺序返回。
@@ -17,6 +17,8 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(Download),
         Box::new(Transfer),
         Box::new(Clipboard),
+        Box::new(Notes),
+        Box::new(Mail),
         Box::new(About),
     ]
 }
@@ -48,6 +50,15 @@ mod tests {
     #[test]
     fn screenshot_tool_is_registered() {
         assert!(super::by_id("screenshot").is_some());
+    }
+
+    /// S0 脚手架：便签与邮件必须在注册表里，否则设置页与工具箱入口都看不到。
+    #[test]
+    fn notes_and_mail_are_registered() {
+        for id in ["notes", "mail"] {
+            let t = super::by_id(id).unwrap_or_else(|| panic!("缺少工具 {id}"));
+            assert!(!t.sections().is_empty(), "工具 {id} 没有 Section");
+        }
     }
 
     /// 每个工具都必须至少有一个 Section，否则设置页点进去是空白。

@@ -8,6 +8,8 @@ import TransferView from "./TransferView.vue";
 import TranslateView from "./TranslateView.vue";
 import ScreenshotView from "./ScreenshotView.vue";
 import ClipboardView from "./ClipboardView.vue";
+import NotesView from "./NotesView.vue";
+import MailView from "./MailView.vue";
 import TransferProgress from "./TransferProgress.vue";
 import IncomingConfirm from "./IncomingConfirm.vue";
 import { useToast } from "../composables/useToast.js";
@@ -191,6 +193,8 @@ onBeforeUnmount(() => {
         <TranslateView v-show="view === 'translate'" />
         <ScreenshotView v-show="view === 'screenshot'" />
         <ClipboardView v-show="view === 'clipboard'" />
+        <NotesView v-show="view === 'notes'" />
+        <MailView v-show="view === 'mail'" />
       </template>
     </div>
 

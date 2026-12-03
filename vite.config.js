@@ -16,6 +16,7 @@ const pages = [
   "scroll_control",
   "pin",
   "preview",
+  "note",
 ];
 
 export default defineConfig({

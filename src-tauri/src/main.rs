@@ -26,7 +26,9 @@ mod fileops;
 mod hotkey;
 mod i18n;
 mod lang;
+mod mail;
 mod mem;
+mod notes;
 mod ocr;
 mod ocr_paddle;
 mod popup;
@@ -3365,6 +3367,28 @@ fn main() {
             get_tool_config,
             save_tool_config,
             set_tool_enabled,
+            // 便签（S0 占位，N0/N1 填充）
+            notes::commands::note_list,
+            notes::commands::note_get,
+            notes::commands::note_new,
+            notes::commands::note_open,
+            notes::commands::note_save,
+            notes::commands::note_set_geometry,
+            notes::commands::note_toggle_pin,
+            notes::commands::note_delete,
+            notes::commands::note_clear,
+            notes::commands::note_close,
+            notes::commands::notes_status,
+            // 邮件（S0 占位，M1/M2 填充）
+            mail::commands::mail_status,
+            mail::commands::mail_messages,
+            mail::commands::mail_message,
+            mail::commands::mail_refresh,
+            mail::commands::mail_mark_read,
+            mail::commands::mail_send,
+            mail::commands::mail_test_account,
+            mail::commands::mail_sent_list,
+            mail::commands::take_pending_mail_focus,
             reset_hotkeys_translate,
             reset_hotkeys_screenshot,
             reset_hotkeys_download,

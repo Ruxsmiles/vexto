@@ -608,6 +608,10 @@
   "window.settings": "Ajustes de Vexto",
   "schema.tool.clipboard.name": "Portapapeles",
   "schema.tool.clipboard.desc": "Registra el texto del portapapeles local para verlo y traducirlo",
+  "schema.tool.notes.name": "Notas",
+  "schema.tool.notes.desc": "Notas rápidas con guardado automático",
+  "schema.tool.mail.name": "Correo",
+  "schema.tool.mail.desc": "Enviar y recibir tras configurar una cuenta",
   "schema.section.clipboard.general.name": "General",
   "schema.field.clipboard.clipboard_history_enabled.label": "Registrar historial del portapapeles",
   "schema.field.clipboard.clipboard_history_enabled.help": "Al desactivarlo no se añaden entradas nuevas; las existentes se conservan",
@@ -619,5 +623,9 @@
   "status.line.clipboardRecordingOff": "Sin registrar",
   "status.line.clipboardPaused": "Registro en pausa",
   "status.line.clipboardStopped": "Activado · escucha no iniciada",
-  "status.line.clipboardRunning": "Escuchando · %{n} entradas registradas"
+  "status.line.clipboardRunning": "Escuchando · %{n} entradas registradas",
+  "status.line.notesOff": "Desactivado",
+  "status.line.notesReady": "Listo",
+  "status.line.mailOff": "Desactivado",
+  "status.line.mailNoAccount": "Sin cuenta configurada"
 }

@@ -1,0 +1,1 @@
+import{T as e,_ as t,n,t as r,z as i}from"./app-B84y6kvZ.js";import{t as a}from"./_plugin-vue_export-helper-BDNMzG2s.js";var o={},s={class:`note-scaffold`};function c(n,r){return e(),t(`div`,s,i(n.$t(`main.notesPlaceholder`)),1)}var l=a(o,[[`render`,c]]);await n({titleKey:`main.navNotes`,reloadOnChange:!0}),r(l).mount(`#app`);

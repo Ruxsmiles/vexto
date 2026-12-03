@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use crate::hotkey::HotkeyBinding;
+use crate::mail::account::MailAccount;
 
 /// 翻译模式取值。`engine_mode` 只认这三个，代码里一律用常量，避免拼错。
 pub const MODE_VENDOR_MT: &str = "vendor_mt";
@@ -335,6 +336,59 @@ pub struct Config {
     #[serde(default = "d_true")]
     pub clipboard_ignore_sensitive: bool,
 
+    // ---- 便签 ----
+    /// 新建 / 打开便签的全局热键（N1 注册）。
+    #[serde(default = "d_hotkey_notes")]
+    pub hotkey_notes: HotkeyBinding,
+    /// 便签工具默认启用：装完按热键就能用。
+    #[serde(default = "d_true")]
+    pub enable_notes: bool,
+    /// 同时打开的便签窗口上限（1–10）。
+    #[serde(default = "d_notes_max_open")]
+    pub notes_max_open: u32,
+    /// 启动时恢复上次开着的便签窗口。
+    #[serde(default = "d_true")]
+    pub notes_restore_on_start: bool,
+    /// 热键优先复用一张空便签，避免堆空记录。
+    #[serde(default = "d_true")]
+    pub notes_reuse_empty: bool,
+    /// 新便签默认是否置顶。
+    #[serde(default)]
+    pub notes_default_pinned: bool,
+
+    // ---- 邮件 ----
+    /// 邮件工具默认停用：必须先配置账号。
+    #[serde(default)]
+    pub enable_mail: bool,
+    #[serde(default)]
+    pub mail_accounts: Vec<MailAccount>,
+    #[serde(default = "d_true")]
+    pub mail_notify: bool,
+    /// 通知里显示完整验证码；默认开，用户可改为掩码。
+    #[serde(default = "d_true")]
+    pub mail_notify_show_code: bool,
+    /// 恰好一个验证码时自动复制到剪贴板。
+    #[serde(default = "d_true")]
+    pub mail_auto_copy_code: bool,
+    /// 每次轮询最多拉取的新邮件数（10–50）。
+    #[serde(default = "d_mail_fetch_limit")]
+    pub mail_fetch_limit: u32,
+    /// 单封邮件正文上限（KB）。
+    #[serde(default = "d_mail_body_max_kb")]
+    pub mail_body_max_kb: u32,
+    /// 附件保存目录（M3 使用）。
+    #[serde(default)]
+    pub mail_attachment_dir: String,
+    /// 单个附件上限（MB，M3 使用）。
+    #[serde(default = "d_mail_max_attachment_mb")]
+    pub mail_max_attachment_mb: u32,
+    /// 发送后是否尝试写入 IMAP Sent（M3 使用）。
+    #[serde(default)]
+    pub mail_sent_copy: bool,
+    /// 打开邮件时标记为已读。
+    #[serde(default = "d_true")]
+    pub mail_mark_read_on_open: bool,
+
     // ---- 下载（S3a）----
     /// 全局限速，单位 KB/s，0 = 不限。作为 aria2 的启动参数读取，
     /// 改设置后要等 aria2c 下次启动才生效（运行时改限速属 S3b 的调度范围）。
@@ -532,6 +586,21 @@ fn d_hotkey_fullscreen() -> HotkeyBinding {
 fn d_hotkey_toolbox() -> HotkeyBinding {
     HotkeyBinding::from_legacy("Ctrl+Alt+V")
 }
+fn d_hotkey_notes() -> HotkeyBinding {
+    HotkeyBinding::from_legacy("Ctrl+Alt+N")
+}
+fn d_notes_max_open() -> u32 {
+    5
+}
+fn d_mail_fetch_limit() -> u32 {
+    20
+}
+fn d_mail_body_max_kb() -> u32 {
+    128
+}
+fn d_mail_max_attachment_mb() -> u32 {
+    25
+}
 /// 默认截图文件名规则（会话 81）。`$...$` 是格式占位，其余部分是前缀 / 后缀。
 pub const DEFAULT_SCREENSHOT_NAME_RULE: &str = "Vexto_$yyyyMMdd_HHmmss$.png";
 
@@ -681,6 +750,23 @@ impl Default for Config {
             clipboard_history_enabled: true,
             clipboard_history_size: d_clipboard_history_size(),
             clipboard_ignore_sensitive: true,
+            hotkey_notes: d_hotkey_notes(),
+            enable_notes: true,
+            notes_max_open: d_notes_max_open(),
+            notes_restore_on_start: true,
+            notes_reuse_empty: true,
+            notes_default_pinned: false,
+            enable_mail: false,
+            mail_accounts: Vec::new(),
+            mail_notify: true,
+            mail_notify_show_code: true,
+            mail_auto_copy_code: true,
+            mail_fetch_limit: d_mail_fetch_limit(),
+            mail_body_max_kb: d_mail_body_max_kb(),
+            mail_attachment_dir: String::new(),
+            mail_max_attachment_mb: d_mail_max_attachment_mb(),
+            mail_sent_copy: false,
+            mail_mark_read_on_open: true,
             enable_ocr: false,
             ocr_engine: d_ocr_engine(),
             enable_screenshot: true,
@@ -1740,10 +1826,38 @@ mod tests {
         assert_eq!(c2.accent_color, "#3b82f6");
     }
 
+    /// S0 脚手架：便签默认启用，邮件默认停用；邮件账号缺字段时用预设端口。
+    #[test]
+    fn notes_and_mail_defaults_are_safe() {
+        let c: Config = serde_json::from_str("{}").unwrap();
+        assert!(c.enable_notes);
+        assert!(!c.enable_mail);
+        assert_eq!(c.notes_max_open, 5);
+        assert!(c.notes_restore_on_start);
+        assert!(c.notes_reuse_empty);
+        assert!(!c.notes_default_pinned);
+        assert!(c.mail_notify);
+        assert!(c.mail_notify_show_code);
+        assert!(c.mail_auto_copy_code);
+        assert_eq!(c.mail_fetch_limit, 20);
+        assert_eq!(c.mail_body_max_kb, 128);
+        assert_eq!(c.mail_max_attachment_mb, 25);
+
+        let c2: Config = serde_json::from_str(
+            r#"{"enable_mail":true,"mail_accounts":[{"email":"a@b.c"}]}"#,
+        )
+        .unwrap();
+        assert!(c2.enable_mail);
+        assert_eq!(c2.mail_accounts[0].imap_port, 993);
+        assert_eq!(c2.mail_accounts[0].smtp_port, 465);
+        assert_eq!(c2.mail_accounts[0].poll_secs, 120);
+        assert_eq!(c2.mail_accounts[0].provider, "custom");
+        assert!(c2.mail_accounts[0].enabled);
+    }
+
     /// 界面语言（会话 111）：老配置缺省 → 跟随系统；显式值原样读写。
     #[test]
-    fn ui_language_defaults_to_system_and_roundtrips() {
-        let c: Config = serde_json::from_str("{}").unwrap();
+    fn ui_language_defaults_to_system_and_roundtrips() {        let c: Config = serde_json::from_str("{}").unwrap();
         assert_eq!(c.ui_language, "system");
 
         let c2: Config = serde_json::from_str(r#"{"ui_language":"ja"}"#).unwrap();
