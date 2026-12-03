@@ -3420,6 +3420,7 @@ fn main() {
             mail::commands::mail_send,
             mail::commands::mail_test_account,
             mail::commands::mail_sent_list,
+            mail::commands::mail_copy_code,
             mail::commands::take_pending_mail_focus,
             reset_hotkeys_translate,
             reset_hotkeys_screenshot,

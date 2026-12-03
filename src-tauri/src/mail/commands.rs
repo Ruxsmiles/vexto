@@ -155,6 +155,12 @@ pub fn mail_sent_list(limit: u32) -> Vec<Value> {
         .collect()
 }
 
+/// 手动复制验证码：与自动复制共用一次性抑制，避免进入剪贴板历史。
+#[tauri::command]
+pub fn mail_copy_code(text: String) -> Result<(), String> {
+    crate::clipboard::write_secret_text(&text)
+}
+
 #[tauri::command]
 pub fn take_pending_mail_focus() -> Option<Value> {
     crate::popup::take_pending_mail_focus()

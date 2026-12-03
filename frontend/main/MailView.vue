@@ -192,7 +192,7 @@ async function showSent() {
 
 async function copyCode(code) {
   try {
-    await invoke("copy_text", { text: code });
+    await invoke("mail_copy_code", { text: code });
     toast.show(t("main.mailCodeCopied"), { kind: "success" });
   } catch (e) {
     toast.show(errText(e), { kind: "error" });

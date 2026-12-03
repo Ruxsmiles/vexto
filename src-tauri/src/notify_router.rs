@@ -93,7 +93,8 @@ pub fn register_click(app: &AppHandle) {
             .and_then(|n| n.title())
             .unwrap_or_default()
             .to_string();
-        crate::dlog::dlog(&format!("notify: 点击通知 title={title} body={body}"));
+        // 正文可能包含验证码（邮件通知），日志只记标题，不落正文。
+        crate::dlog::dlog(&format!("notify: 点击通知 title={title}"));
 
         if let Some(target) = lookup(&title, &body) {
             let h = handle.clone();

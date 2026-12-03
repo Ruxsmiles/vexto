@@ -403,7 +403,6 @@ mod tests {
 
     /// 一个最小脚本化 IMAP 服务器：足够覆盖登录、选箱、搜索、取大小、取正文。
     struct MockImap {
-        pub port: u16,
         pub uidvalidity: u32,
         pub uidnext: u32,
         pub messages: Vec<(u32, String)>, // uid, raw rfc822
@@ -570,7 +569,6 @@ mod tests {
     #[tokio::test]
     async fn login_select_and_first_sync_do_not_notify() {
         let mock = MockImap {
-            port: 0,
             uidvalidity: 7,
             uidnext: 3,
             messages: vec![(1, raw_mail("one")), (2, raw_mail("two"))],
@@ -596,7 +594,6 @@ mod tests {
     #[tokio::test]
     async fn incremental_sync_only_fetches_new_uids() {
         let mock = MockImap {
-            port: 0,
             uidvalidity: 7,
             uidnext: 3,
             messages: vec![(1, raw_mail("one")), (2, raw_mail("two"))],
@@ -631,7 +628,6 @@ mod tests {
     #[tokio::test]
     async fn auth_failure_is_classified() {
         let mock = MockImap {
-            port: 0,
             uidvalidity: 1,
             uidnext: 1,
             messages: vec![],
@@ -646,7 +642,6 @@ mod tests {
     #[tokio::test]
     async fn uidvalidity_change_resets_without_notification() {
         let mock = MockImap {
-            port: 0,
             uidvalidity: 9,
             uidnext: 2,
             messages: vec![(1, raw_mail("newbox"))],
@@ -654,7 +649,7 @@ mod tests {
         };
         let port = serve(mock).await;
         let acc = account(port, "custom");
-        let mut cfg = Config::default();
+        let cfg = Config::default();
         let mut cache = MailCache::default();
         cache.reset(3, 100);
         cache.push(MailMeta {

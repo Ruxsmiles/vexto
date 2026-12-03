@@ -192,12 +192,17 @@ fn new_id() -> String {
 }
 
 fn apply_preset(acc: &mut MailAccount, p: &ProviderPreset) {
-    acc.imap_host = p.imap_host.to_string();
-    acc.imap_port = p.imap_port;
-    acc.imap_tls = p.imap_tls.to_string();
-    acc.smtp_host = p.smtp_host.to_string();
-    acc.smtp_port = p.smtp_port;
-    acc.smtp_tls = p.smtp_tls.to_string();
+    // 只在用户没填服务器时补预设，避免覆盖手填的自定义 host / port。
+    if acc.imap_host.is_empty() {
+        acc.imap_host = p.imap_host.to_string();
+        acc.imap_port = p.imap_port;
+        acc.imap_tls = p.imap_tls.to_string();
+    }
+    if acc.smtp_host.is_empty() {
+        acc.smtp_host = p.smtp_host.to_string();
+        acc.smtp_port = p.smtp_port;
+        acc.smtp_tls = p.smtp_tls.to_string();
+    }
 }
 
 fn valid_tls(v: &str) -> bool {
