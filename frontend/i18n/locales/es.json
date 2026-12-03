@@ -481,7 +481,17 @@
     "ghCloneFailed": "Error al clonar: {message}",
     "statusFailed": "Fallida",
     "statusCancelled": "Cancelada",
-    "tpAriaLabel": "Progreso de la transferencia"
+    "tpAriaLabel": "Progreso de la transferencia",
+    "notesSearch": "Buscar notas",
+    "notesNew": "Nueva nota",
+    "notesOpen": "Abrir",
+    "notesDelete": "Eliminar",
+    "notesConfirmDelete": "Confirmar eliminación",
+    "notesEmpty": "Aún no hay notas. Pulsa Nueva nota para empezar",
+    "notesNoMatch": "No hay notas coincidentes",
+    "notesCount": "{n} notas",
+    "notesBlank": "Nota vacía",
+    "notesPinned": "Fijada"
   },
   "region": {
     "copyTranslation": "Copiar traducción",

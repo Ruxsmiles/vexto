@@ -481,7 +481,17 @@
     "ghCloneFailed": "Clone failed: {message}",
     "statusFailed": "Failed",
     "statusCancelled": "Cancelled",
-    "tpAriaLabel": "Transfer progress"
+    "tpAriaLabel": "Transfer progress",
+    "notesSearch": "Search notes",
+    "notesNew": "New note",
+    "notesOpen": "Open",
+    "notesDelete": "Delete",
+    "notesConfirmDelete": "Confirm delete",
+    "notesEmpty": "No notes yet. Click New note to start writing",
+    "notesNoMatch": "No matching notes",
+    "notesCount": "{n} notes",
+    "notesBlank": "Blank note",
+    "notesPinned": "Pinned"
   },
   "region": {
     "copyTranslation": "Copy translation",

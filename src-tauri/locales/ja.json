@@ -627,5 +627,22 @@
   "status.line.notesOff": "無効",
   "status.line.notesReady": "有効",
   "status.line.mailOff": "無効",
-  "status.line.mailNoAccount": "アカウント未設定"
+  "status.line.mailNoAccount": "アカウント未設定",
+  "schema.section.notes.general.name": "一般",
+  "schema.field.notes.notes_max_open.label": "同時に開く最大数",
+  "schema.field.notes.notes_max_open.unit": "枚",
+  "schema.field.notes.notes_max_open.help": "上限に達すると、先に1枚閉じるよう案内します",
+  "schema.field.notes.notes_restore_on_start.label": "起動時に前回開いていたメモを復元",
+  "schema.field.notes.notes_reuse_empty.label": "空のメモを優先して再利用",
+  "schema.field.notes.notes_reuse_empty.help": "空のメモがあれば新規作成せず、それを開きます",
+  "schema.field.notes.notes_default_pinned.label": "新規メモを既定で最前面に固定",
+  "error.notes.tooMany": "メモが上限（500件）に達しました。先にいくつか削除してください",
+  "error.notes.bodyTooLarge": "メモ本文が 64 KiB を超えたため保存できません",
+  "error.notes.fileTooLarge": "メモファイルが 8 MiB を超えたため退避し、空の一覧で起動しました",
+  "error.notes.fileTooLargeOnSave": "メモ全体が 8 MiB を超えたため保存できません。いくつか削除してください",
+  "error.notes.recoveredFromBackup": "メモファイルが破損していたため、バックアップから復元しました",
+  "error.notes.recoveredEmpty": "メモファイルが破損し、バックアップも使えないため空の一覧で起動しました。元ファイルは退避済みです",
+  "error.notes.readFailed": "メモファイルを読み込めないため、空の一覧で起動しました",
+  "error.notes.saveFailed": "メモの保存に失敗しました：%{detail}",
+  "error.notes.notFound": "メモが見つかりません"
 }

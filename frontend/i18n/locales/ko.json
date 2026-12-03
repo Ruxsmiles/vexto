@@ -481,7 +481,17 @@
     "ghCloneFailed": "clone하지 못했습니다: {message}",
     "statusFailed": "실패",
     "statusCancelled": "취소됨",
-    "tpAriaLabel": "전송 진행률"
+    "tpAriaLabel": "전송 진행률",
+    "notesSearch": "메모 검색",
+    "notesNew": "새 메모",
+    "notesOpen": "열기",
+    "notesDelete": "삭제",
+    "notesConfirmDelete": "삭제 확인",
+    "notesEmpty": "메모가 없습니다. '새 메모'를 눌러 시작하세요",
+    "notesNoMatch": "일치하는 메모가 없습니다",
+    "notesCount": "총 {n}개",
+    "notesBlank": "빈 메모",
+    "notesPinned": "고정됨"
   },
   "region": {
     "copyTranslation": "번역문 복사",

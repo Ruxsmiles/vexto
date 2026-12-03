@@ -1,4 +1,4 @@
-//! 便签工具的设置分区。S0 只注册工具，N0 起补字段与状态。
+//! 便签工具的设置分区。
 
 use super::{Field, Section, Tool};
 use crate::config;
@@ -45,7 +45,14 @@ impl Tool for Notes {
         vec![Section::new(
             "general",
             "通用",
-            vec![Field::note("notes_scaffold", "便签设置将在后续阶段补全")],
+            vec![
+                Field::number_unit("notes_max_open", "最多同时打开", 1, 10, "张")
+                    .help("超过上限时热键 / 新建会提示先关闭一张"),
+                Field::switch("notes_restore_on_start", "启动时恢复上次打开的便签"),
+                Field::switch("notes_reuse_empty", "优先复用空便签")
+                    .help("热键打开时若已有空白便签，直接聚焦它而不是新建"),
+                Field::switch("notes_default_pinned", "新便签默认置顶"),
+            ],
         )]
     }
 }

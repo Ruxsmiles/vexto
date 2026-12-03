@@ -627,5 +627,22 @@
   "status.line.notesOff": "Disabled",
   "status.line.notesReady": "Ready",
   "status.line.mailOff": "Disabled",
-  "status.line.mailNoAccount": "No account configured"
+  "status.line.mailNoAccount": "No account configured",
+  "schema.section.notes.general.name": "General",
+  "schema.field.notes.notes_max_open.label": "Max notes open at once",
+  "schema.field.notes.notes_max_open.unit": "notes",
+  "schema.field.notes.notes_max_open.help": "At the limit, the hotkey or new-note action asks you to close one first",
+  "schema.field.notes.notes_restore_on_start.label": "Restore notes that were open at startup",
+  "schema.field.notes.notes_reuse_empty.label": "Reuse a blank note first",
+  "schema.field.notes.notes_reuse_empty.help": "If a blank note exists, focus it instead of creating another",
+  "schema.field.notes.notes_default_pinned.label": "New notes pinned on top by default",
+  "error.notes.tooMany": "Reached the 500-note limit; delete some first",
+  "error.notes.bodyTooLarge": "Note body exceeds 64 KiB and was not saved",
+  "error.notes.fileTooLarge": "The notes file exceeded 8 MiB; it was quarantined and an empty list was loaded",
+  "error.notes.fileTooLargeOnSave": "Total notes exceed 8 MiB and were not saved; delete some notes",
+  "error.notes.recoveredFromBackup": "The notes file was corrupt; recovered from backup",
+  "error.notes.recoveredEmpty": "The notes file was corrupt and no usable backup existed; started empty and kept the original file",
+  "error.notes.readFailed": "Could not read the notes file; started empty",
+  "error.notes.saveFailed": "Failed to save notes: %{detail}",
+  "error.notes.notFound": "Note not found"
 }

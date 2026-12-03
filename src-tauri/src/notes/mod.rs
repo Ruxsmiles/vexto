@@ -1,3 +1,4 @@
-//! 便签模块。S0 只提供模块与命令占位，N0 起补存储与窗口。
+//! 便签模块。N0 提供存储与 CRUD；N1 起补多窗口与热键。
 
 pub mod commands;
+pub mod store;

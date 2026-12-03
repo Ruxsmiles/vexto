@@ -481,7 +481,17 @@
     "ghCloneFailed": "clone 失败：{message}",
     "statusFailed": "失败",
     "statusCancelled": "已取消",
-    "tpAriaLabel": "传输进度"
+    "tpAriaLabel": "传输进度",
+    "notesSearch": "搜索便签",
+    "notesNew": "新建便签",
+    "notesOpen": "打开",
+    "notesDelete": "删除",
+    "notesConfirmDelete": "确认删除",
+    "notesEmpty": "还没有便签，点「新建便签」开始记录",
+    "notesNoMatch": "没有匹配的便签",
+    "notesCount": "共 {n} 条",
+    "notesBlank": "空白便签",
+    "notesPinned": "置顶"
   },
   "region": {
     "copyTranslation": "复制译文",

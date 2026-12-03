@@ -481,7 +481,17 @@
     "ghCloneFailed": "clone に失敗しました：{message}",
     "statusFailed": "失敗",
     "statusCancelled": "キャンセル済み",
-    "tpAriaLabel": "転送の進捗"
+    "tpAriaLabel": "転送の進捗",
+    "notesSearch": "メモを検索",
+    "notesNew": "新規メモ",
+    "notesOpen": "開く",
+    "notesDelete": "削除",
+    "notesConfirmDelete": "削除の確認",
+    "notesEmpty": "メモはまだありません。「新規メモ」から作成できます",
+    "notesNoMatch": "一致するメモがありません",
+    "notesCount": "全 {n} 件",
+    "notesBlank": "空のメモ",
+    "notesPinned": "固定中"
   },
   "region": {
     "copyTranslation": "訳文をコピー",

@@ -627,5 +627,22 @@
   "status.line.notesOff": "Desactivado",
   "status.line.notesReady": "Listo",
   "status.line.mailOff": "Desactivado",
-  "status.line.mailNoAccount": "Sin cuenta configurada"
+  "status.line.mailNoAccount": "Sin cuenta configurada",
+  "schema.section.notes.general.name": "General",
+  "schema.field.notes.notes_max_open.label": "Máximo de notas abiertas",
+  "schema.field.notes.notes_max_open.unit": "notas",
+  "schema.field.notes.notes_max_open.help": "Al llegar al límite, se pedirá cerrar una nota primero",
+  "schema.field.notes.notes_restore_on_start.label": "Restaurar las notas abiertas al iniciar",
+  "schema.field.notes.notes_reuse_empty.label": "Reutilizar primero una nota vacía",
+  "schema.field.notes.notes_reuse_empty.help": "Si existe una nota vacía, se abre en lugar de crear otra",
+  "schema.field.notes.notes_default_pinned.label": "Nuevas notas fijadas arriba por defecto",
+  "error.notes.tooMany": "Se alcanzó el límite de 500 notas; elimina algunas primero",
+  "error.notes.bodyTooLarge": "El cuerpo de la nota supera 64 KiB y no se guardó",
+  "error.notes.fileTooLarge": "El archivo de notas superó 8 MiB; se aisló y se inició con una lista vacía",
+  "error.notes.fileTooLargeOnSave": "El total de notas supera 8 MiB y no se guardó; elimina algunas",
+  "error.notes.recoveredFromBackup": "El archivo de notas estaba dañado; se recuperó desde la copia de seguridad",
+  "error.notes.recoveredEmpty": "El archivo de notas estaba dañado y no había copia usable; se inició vacío y se conservó el original",
+  "error.notes.readFailed": "No se pudo leer el archivo de notas; se inició vacío",
+  "error.notes.saveFailed": "No se pudieron guardar las notas: %{detail}",
+  "error.notes.notFound": "Nota no encontrada"
 }
