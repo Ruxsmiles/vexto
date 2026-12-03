@@ -599,5 +599,18 @@
     "noImage": "No image to compose",
     "invalidCrop": "Invalid crop area",
     "composeFailed": "Failed to compose the edited image"
+  },
+  "notes": {
+    "windowTitle": "Note",
+    "titlePlaceholder": "Title",
+    "bodyPlaceholder": "Write something…",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "saveFailed": "Save failed",
+    "saveFailedConfirm": "Saving failed. Close anyway?",
+    "pin": "Pin on top",
+    "unpin": "Unpin",
+    "new": "New note",
+    "close": "Close"
   }
 }

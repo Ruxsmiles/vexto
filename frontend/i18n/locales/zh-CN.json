@@ -599,5 +599,18 @@
     "noImage": "没有可合成的图片",
     "invalidCrop": "裁切范围不合法",
     "composeFailed": "合成编辑结果失败"
+  },
+  "notes": {
+    "windowTitle": "便签",
+    "titlePlaceholder": "标题",
+    "bodyPlaceholder": "写点什么…",
+    "saving": "保存中…",
+    "saved": "已保存",
+    "saveFailed": "保存失败",
+    "saveFailedConfirm": "保存失败，仍要关闭吗？",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "new": "新建便签",
+    "close": "关闭"
   }
 }

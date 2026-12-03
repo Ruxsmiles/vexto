@@ -644,5 +644,10 @@
   "error.notes.recoveredEmpty": "便签文件损坏且备份不可用，已以空列表启动；原文件已另存",
   "error.notes.readFailed": "便签文件读取失败，已以空列表启动",
   "error.notes.saveFailed": "便签保存失败：%{detail}",
-  "error.notes.notFound": "便签不存在"
+  "error.notes.notFound": "便签不存在",
+  "window.note": "便签",
+  "error.notes.limitReached": "最多同时打开 %{max} 张便签，请先关闭一张",
+  "schema.field.general.hotkey_notes.label": "打开便签",
+  "schema.group.general.hotkeysNotes.title": "便签",
+  "schema.action.general.reset_hotkeys_notes": "恢复默认"
 }

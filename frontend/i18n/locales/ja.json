@@ -599,5 +599,18 @@
     "noImage": "合成できる画像がありません",
     "invalidCrop": "切り取り範囲が不正です",
     "composeFailed": "編集結果の合成に失敗しました"
+  },
+  "notes": {
+    "windowTitle": "メモ",
+    "titlePlaceholder": "タイトル",
+    "bodyPlaceholder": "何か書く…",
+    "saving": "保存中…",
+    "saved": "保存済み",
+    "saveFailed": "保存に失敗しました",
+    "saveFailedConfirm": "保存に失敗しました。閉じますか？",
+    "pin": "最前面に固定",
+    "unpin": "固定を解除",
+    "new": "新規メモ",
+    "close": "閉じる"
   }
 }

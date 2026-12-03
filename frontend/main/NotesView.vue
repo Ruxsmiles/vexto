@@ -12,7 +12,7 @@ const keyword = ref("");
 const warning = ref("");
 const armed = reactive({});
 const armTimers = new Map();
-let unlisten = null;
+const unlisteners = [];
 let loadSeq = 0;
 
 const filtered = computed(() => {
@@ -56,8 +56,7 @@ async function load() {
 
 async function newNote() {
   try {
-    const note = await invoke("note_new");
-    await invoke("note_open", { id: note.id });
+    await invoke("note_new");
     await load();
   } catch (e) {
     toast.show(errText(e), { kind: "error" });
@@ -101,7 +100,10 @@ onMounted(async () => {
   await load();
   window.addEventListener("focus", onFocus);
   try {
-    unlisten = await window.__TAURI__.event.listen("notes:changed", () => load());
+    const listen = window.__TAURI__.event.listen;
+    unlisteners.push(await listen("notes:changed", () => load()));
+    unlisteners.push(await listen("notes:limit", (ev) => toast.show(String(ev.payload), { kind: "error" })));
+    unlisteners.push(await listen("notes:open-failed", (ev) => toast.show(String(ev.payload), { kind: "error" })));
   } catch {
     // 事件通道不可用时仍可切回窗口刷新
   }
@@ -109,7 +111,13 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onFocus);
-  if (typeof unlisten === "function") unlisten();
+  for (const off of unlisteners) {
+    try {
+      off();
+    } catch {
+      // 窗口销毁后 unlisten 可能失败
+    }
+  }
   for (const timer of armTimers.values()) clearTimeout(timer);
 });
 </script>

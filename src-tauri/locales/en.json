@@ -644,5 +644,10 @@
   "error.notes.recoveredEmpty": "The notes file was corrupt and no usable backup existed; started empty and kept the original file",
   "error.notes.readFailed": "Could not read the notes file; started empty",
   "error.notes.saveFailed": "Failed to save notes: %{detail}",
-  "error.notes.notFound": "Note not found"
+  "error.notes.notFound": "Note not found",
+  "window.note": "Note",
+  "error.notes.limitReached": "You can open at most %{max} notes; close one first",
+  "schema.field.general.hotkey_notes.label": "Open note",
+  "schema.group.general.hotkeysNotes.title": "Notes",
+  "schema.action.general.reset_hotkeys_notes": "Reset to default"
 }

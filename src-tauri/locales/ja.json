@@ -644,5 +644,10 @@
   "error.notes.recoveredEmpty": "メモファイルが破損し、バックアップも使えないため空の一覧で起動しました。元ファイルは退避済みです",
   "error.notes.readFailed": "メモファイルを読み込めないため、空の一覧で起動しました",
   "error.notes.saveFailed": "メモの保存に失敗しました：%{detail}",
-  "error.notes.notFound": "メモが見つかりません"
+  "error.notes.notFound": "メモが見つかりません",
+  "window.note": "メモ",
+  "error.notes.limitReached": "同時に開けるメモは最大 %{max} 枚です。先に1枚閉じてください",
+  "schema.field.general.hotkey_notes.label": "メモを開く",
+  "schema.group.general.hotkeysNotes.title": "メモ",
+  "schema.action.general.reset_hotkeys_notes": "既定に戻す"
 }

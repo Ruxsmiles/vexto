@@ -270,6 +270,7 @@ pub fn window_title_key(label: &str) -> Option<&'static str> {
         "shot_overlay" => Some("window.feedback"),
         "scroll_overlay" => Some("window.scroll"),
         l if l == "pin" || l.starts_with("pin-") => Some("window.pin"),
+        l if l.starts_with("note-") => Some("window.note"),
         _ => None,
     }
 }

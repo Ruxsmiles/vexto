@@ -599,5 +599,18 @@
     "noImage": "합성할 이미지가 없습니다",
     "invalidCrop": "잘라낼 영역이 올바르지 않습니다",
     "composeFailed": "편집 결과를 합성하지 못했습니다"
+  },
+  "notes": {
+    "windowTitle": "메모",
+    "titlePlaceholder": "제목",
+    "bodyPlaceholder": "내용을 입력하세요…",
+    "saving": "저장 중…",
+    "saved": "저장됨",
+    "saveFailed": "저장 실패",
+    "saveFailedConfirm": "저장하지 못했습니다. 그래도 닫을까요?",
+    "pin": "항상 위에 고정",
+    "unpin": "고정 해제",
+    "new": "새 메모",
+    "close": "닫기"
   }
 }

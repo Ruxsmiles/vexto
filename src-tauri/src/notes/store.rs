@@ -11,7 +11,7 @@ use std::fs;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -417,10 +417,6 @@ impl NoteStore {
         self.notes.len()
     }
 
-    pub fn open_count(&self) -> usize {
-        self.notes.iter().filter(|n| n.window_open).count()
-    }
-
     /// 启动恢复用：按更新时间倒序取 window_open 的便签。
     #[allow(dead_code)] // N1 启动恢复时启用
     pub fn restore_candidates(&self) -> Vec<Note> {
@@ -500,15 +496,33 @@ fn save_to(path: &Path, notes: &[Note]) -> Result<(), String> {
     }
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, text.as_bytes()).map_err(|e| save_error(&e))?;
-    if fs::rename(&tmp, path).is_err() {
+    if let Err(e) = atomic_replace(&tmp, path) {
         let _ = fs::remove_file(&tmp);
-        return Err(crate::i18n::t_or(
-            "error.notes.saveFailed",
-            "便签保存失败：%{detail}",
-        )
-        .replace("%{detail}", "rename failed"));
+        return Err(save_error(&e));
     }
     Ok(())
+}
+
+/// Windows 上刚写完的临时文件偶尔被杀软短暂占用，`rename` 会报 sharing
+/// violation；重试几次再退回复制。复制不是原子的，但总比把用户内容丢掉好。
+fn atomic_replace(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    let mut last = None;
+    for attempt in 0..4u64 {
+        match fs::rename(tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(Duration::from_millis(20 * (attempt + 1)));
+            }
+        }
+    }
+    match fs::copy(tmp, path) {
+        Ok(_) => {
+            let _ = fs::remove_file(tmp);
+            Ok(())
+        }
+        Err(e) => Err(last.unwrap_or(e)),
+    }
 }
 
 fn save_error(e: impl std::fmt::Display) -> String {
@@ -561,10 +575,6 @@ pub fn clear() -> Result<u32, String> {
 
 pub fn total() -> usize {
     lock().total()
-}
-
-pub fn open_count() -> usize {
-    lock().open_count()
 }
 
 #[allow(dead_code)] // N1 启动恢复时启用

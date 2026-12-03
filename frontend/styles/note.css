@@ -1,3 +1,5 @@
+/* 便签独立窗口：自绘标题栏 + 正文输入。颜色全部来自主题令牌。 */
+
 html,
 body,
 #app {
@@ -6,15 +8,133 @@ body,
 }
 
 body {
-  background: #fff;
-  color: #222;
-  font: 14px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  overflow: hidden;
+  font-family: var(--font-ui);
 }
 
-.note-scaffold {
+.note-win {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0 var(--sp-3) var(--sp-2);
+  box-sizing: border-box;
+}
+
+.note-bar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
+  gap: var(--sp-2);
+  height: var(--h-titlebar);
+  margin: 0 calc(-1 * var(--sp-3));
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.note-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+}
+
+.note-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  outline: none;
+}
+
+.note-title::placeholder {
+  color: var(--text-disabled);
+  font-weight: 400;
+}
+
+.note-title:focus {
+  background: var(--bg-hover);
+}
+
+.note-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.note-btn {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  height: 100%;
-  color: #888;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.note-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.note-btn.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.note-btn.close:hover {
+  background: var(--danger, #d9534f);
+  color: #fff;
+}
+
+.note-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: var(--sp-3) var(--sp-2);
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  line-height: var(--lh-normal);
+  resize: none;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.note-body::placeholder {
+  color: var(--text-disabled);
+}
+
+.note-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 20px;
+  padding: 0 var(--sp-2);
+}
+
+.note-status {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-status.error {
+  color: var(--danger, #d9534f);
 }

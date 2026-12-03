@@ -644,5 +644,10 @@
   "error.notes.recoveredEmpty": "El archivo de notas estaba dañado y no había copia usable; se inició vacío y se conservó el original",
   "error.notes.readFailed": "No se pudo leer el archivo de notas; se inició vacío",
   "error.notes.saveFailed": "No se pudieron guardar las notas: %{detail}",
-  "error.notes.notFound": "Nota no encontrada"
+  "error.notes.notFound": "Nota no encontrada",
+  "window.note": "Nota",
+  "error.notes.limitReached": "Puedes abrir como máximo %{max} notas; cierra una primero",
+  "schema.field.general.hotkey_notes.label": "Abrir nota",
+  "schema.group.general.hotkeysNotes.title": "Notas",
+  "schema.action.general.reset_hotkeys_notes": "Restaurar valores"
 }

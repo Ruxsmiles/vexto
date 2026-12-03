@@ -529,10 +529,11 @@ fn tool_value_keys(tool_id: &str) -> Vec<&'static str> {
 
 /// 哪些 key 是热键字段，需要格式校验 + 整体重新注册。
 /// `hotkey_ocr` / `hotkey_screenshot` 只在工具启用时注册。
-const HOTKEY_KEYS: [&str; 7] = [
+const HOTKEY_KEYS: [&str; 8] = [
     "hotkey",
     "hotkey_input",
     "hotkey_download",
+    "hotkey_notes",
     "hotkey_ocr",
     "hotkey_screenshot",
     "hotkey_fullscreen",
@@ -544,11 +545,12 @@ fn is_hotkey_key(k: &str) -> bool {
 }
 
 /// 工具启停字段：值变了要同步托盘菜单项的可用状态。
-const ENABLE_KEYS: [&str; 4] = [
+const ENABLE_KEYS: [&str; 5] = [
     "enable_translate",
     "enable_screenshot",
     "enable_download",
     "enable_transfer",
+    "enable_notes",
 ];
 
 fn hotkey_label(key: &str) -> String {
@@ -559,6 +561,7 @@ fn hotkey_label(key: &str) -> String {
         "hotkey_fullscreen" => t!("schema.field.general.hotkey_fullscreen.label").into_owned(),
         "hotkey_toolbox" => t!("schema.field.general.hotkey_toolbox.label").into_owned(),
         "hotkey_download" => t!("schema.field.general.hotkey_download.label").into_owned(),
+        "hotkey_notes" => t!("schema.field.general.hotkey_notes.label").into_owned(),
         other => other.to_string(),
     }
 }
@@ -596,6 +599,9 @@ fn duplicate_hotkey_message(patch: &Map<String, Value>) -> Option<String> {
     }
     if cfg.enable_download {
         push("hotkey_download", &cfg.hotkey_download);
+    }
+    if cfg.enable_notes {
+        push("hotkey_notes", &cfg.hotkey_notes);
     }
     let items: Vec<(&'static str, &hotkey::HotkeyBinding)> =
         bindings.iter().map(|(key, value)| (*key, value)).collect();
@@ -702,6 +708,14 @@ fn register_hotkeys(app: &AppHandle, cfg: &config::Config) -> Vec<String> {
                     }
                 });
             }),
+        ));
+    }
+    // 便签：工具启用时才注册；停用后释放组合键。
+    if cfg.enable_notes {
+        list.push((
+            "便签热键",
+            cfg.hotkey_notes.clone(),
+            Box::new(|a: &AppHandle| crate::notes::window::hotkey_pressed(a)),
         ));
     }
     hotkey::register_all(app, list)
@@ -1813,6 +1827,7 @@ fn save_tool_config(
     //    （S1 起就埋着的雷）。`enable_ocr` 决定 OCR 热键要不要注册。
     let hotkey_reregister = patch.contains_key("enable_ocr")
         || patch.contains_key("enable_screenshot")
+        || patch.contains_key("enable_notes")
         || HOTKEY_KEYS.iter().any(|k| patch.contains_key(*k));
     if hotkey_reregister {
         let errs = register_hotkeys(&app, &cfg);
@@ -2067,6 +2082,11 @@ fn reset_hotkeys_download(app: AppHandle) -> SaveOut {
 #[tauri::command]
 fn reset_hotkeys_toolbox(app: AppHandle) -> SaveOut {
     reset_hotkeys(&app, &["hotkey_toolbox"])
+}
+
+#[tauri::command]
+fn reset_hotkeys_notes(app: AppHandle) -> SaveOut {
+    reset_hotkeys(&app, &["hotkey_notes"])
 }
 
 /// 恢复全部出厂配置并重启（ADR-092）。
@@ -3393,6 +3413,7 @@ fn main() {
             reset_hotkeys_screenshot,
             reset_hotkeys_download,
             reset_hotkeys_toolbox,
+            reset_hotkeys_notes,
             reset_all_config,
             test_translate,
             test_engine_profile,
@@ -3671,6 +3692,8 @@ fn main() {
                 if !translate::engine_ready(&cfg) {
                     open_settings(app);
                 }
+                // 上次退出的便签窗口按配置恢复（工具停用时不恢复）。
+                crate::notes::window::restore_on_start(app);
             }
             // 常驻程序要挡住「最后一个窗口关掉就退出」的默认行为。
             // 真正退出时主动关掉 sidecar：--stop-with-process 是兜底，但主动
@@ -3797,6 +3820,7 @@ mod tests {
         assert!(is_hotkey_key("hotkey_ocr"));
         assert!(is_hotkey_key("hotkey_screenshot"));
         assert!(is_hotkey_key("hotkey_download"));
+        assert!(is_hotkey_key("hotkey_notes"));
         assert!(!is_hotkey_key("appid"));
     }
 

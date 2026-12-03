@@ -599,5 +599,18 @@
     "noImage": "No hay imagen para componer",
     "invalidCrop": "Área de recorte no válida",
     "composeFailed": "No se pudo componer la imagen editada"
+  },
+  "notes": {
+    "windowTitle": "Nota",
+    "titlePlaceholder": "Título",
+    "bodyPlaceholder": "Escribe algo…",
+    "saving": "Guardando…",
+    "saved": "Guardado",
+    "saveFailed": "Error al guardar",
+    "saveFailedConfirm": "No se pudo guardar. ¿Cerrar de todos modos?",
+    "pin": "Fijar arriba",
+    "unpin": "Desanclar",
+    "new": "Nueva nota",
+    "close": "Cerrar"
   }
 }

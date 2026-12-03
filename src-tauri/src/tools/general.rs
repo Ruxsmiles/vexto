@@ -157,6 +157,11 @@ fn sections_for(cfg: &config::Config) -> Vec<Section> {
         hotkeys.push(Field::hotkey("hotkey_download", "打开新建下载任务"));
         hotkeys.push(Field::buttons(&[("reset_hotkeys_download", "恢复默认")]));
     }
+    if cfg.enable_notes {
+        hotkeys.push(Field::group("hotkeysNotes", "便签"));
+        hotkeys.push(Field::hotkey("hotkey_notes", "打开便签"));
+        hotkeys.push(Field::buttons(&[("reset_hotkeys_notes", "恢复默认")]));
+    }
 
     vec![general, tools, Section::new("hotkeys", "快捷键", hotkeys)]
 }
@@ -215,17 +220,27 @@ mod tests {
                 "hotkey_input",
                 "hotkey_screenshot",
                 "hotkey_fullscreen",
-                "hotkey_download"
+                "hotkey_download",
+                "hotkey_notes"
             ],
-            "四个功能工具出厂全部启用（ADR-092）"
+            "出厂启用的工具都要有热键组（ADR-092）"
         );
 
         cfg.enable_screenshot = false;
         cfg.enable_download = false;
         let keys = hotkey_keys(&sections_for(&cfg));
-        assert_eq!(keys, vec!["hotkey_toolbox", "hotkey", "hotkey_input"]);
+        assert_eq!(
+            keys,
+            vec!["hotkey_toolbox", "hotkey", "hotkey_input", "hotkey_notes"]
+        );
 
         cfg.enable_translate = false;
+        assert_eq!(
+            hotkey_keys(&sections_for(&cfg)),
+            vec!["hotkey_toolbox", "hotkey_notes"]
+        );
+
+        cfg.enable_notes = false;
         assert_eq!(hotkey_keys(&sections_for(&cfg)), vec!["hotkey_toolbox"]);
     }
 
@@ -244,7 +259,7 @@ mod tests {
             })
             .collect();
         assert!(!groups.contains(&"翻译"));
-        assert_eq!(groups, vec!["工具箱", "截图", "下载"]);
+        assert_eq!(groups, vec!["工具箱", "截图", "下载", "便签"]);
     }
 
     /// 每组热键末尾要有「恢复默认」按钮（ADR-092）。
@@ -266,7 +281,8 @@ mod tests {
                 "reset_hotkeys_toolbox",
                 "reset_hotkeys_translate",
                 "reset_hotkeys_screenshot",
-                "reset_hotkeys_download"
+                "reset_hotkeys_download",
+                "reset_hotkeys_notes"
             ]
         );
     }
