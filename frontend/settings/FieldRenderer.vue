@@ -224,7 +224,6 @@ async function runAction(key, btn) {
     :field="field"
     :settings="settings"
   />
-
   <div v-else-if="field.type === 'tool_list'" class="field tool-list" v-show="visible">
     <ToolListField :settings="settings" />
   </div>

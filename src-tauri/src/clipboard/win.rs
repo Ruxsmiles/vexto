@@ -12,14 +12,16 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HGLOBAL, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
-    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-    RemoveClipboardFormatListener,
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
@@ -248,6 +250,10 @@ fn record_current() -> bool {
     let Some(text) = read_text() else {
         return false;
     };
+    // 邮件验证码的一次性抑制：即使关闭了「忽略敏感内容」，也不进历史。
+    if super::should_suppress(&text) {
+        return false;
+    }
     history::record(&text, cfg.clipboard_history_size as usize)
 }
 
@@ -277,9 +283,53 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn format_id(name: &str) -> u32 {
+pub(crate) fn format_id(name: &str) -> u32 {
     let w = wide(name);
     unsafe { RegisterClipboardFormatW(PCWSTR(w.as_ptr())) }
+}
+
+/// 写一段标记为「不要记录」的文本（邮件验证码）。
+///
+/// 优先用 Win32 同时设置 `ExcludeClipboardContentFromMonitorProcessing`；
+/// 失败时退回 arboard，由 [`super::should_suppress`] 的一次性窗口兜底。
+pub(crate) fn write_secret_text(text: &str) -> Result<(), String> {
+    let data = wide(text);
+    let bytes = data.len() * 2;
+    unsafe {
+        OpenClipboard(None).map_err(|e| format!("打开剪贴板失败：{e}"))?;
+        if let Err(e) = EmptyClipboard() {
+            let _ = CloseClipboard();
+            return Err(format!("清空剪贴板失败：{e}"));
+        }
+        // 先标排除格式：剪贴板监控（包括 Windows 历史）看到它就不会记录。
+        let exclude = format_id("ExcludeClipboardContentFromMonitorProcessing");
+        if exclude != 0 {
+            let _ = SetClipboardData(exclude, None);
+        }
+        let h = match GlobalAlloc(GMEM_MOVEABLE, bytes) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = CloseClipboard();
+                return Err(format!("分配剪贴板内存失败：{e}"));
+            }
+        };
+        let ptr = GlobalLock(h);
+        if ptr.is_null() {
+            let _ = windows::Win32::Foundation::GlobalFree(Some(h));
+            let _ = CloseClipboard();
+            return Err("锁定剪贴板内存失败".to_string());
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr() as *const u8, ptr as *mut u8, bytes);
+        let _ = GlobalUnlock(h);
+        // CF_UNICODETEXT = 13。windows 0.62 把它 gate 在 Ole 下，不为一个常量开整个 feature。
+        if let Err(e) = SetClipboardData(13, Some(HANDLE(h.0))) {
+            let _ = windows::Win32::Foundation::GlobalFree(Some(h));
+            let _ = CloseClipboard();
+            return Err(format!("写入剪贴板失败：{e}"));
+        }
+        let _ = CloseClipboard();
+    }
+    Ok(())
 }
 
 /// 密码管理器等会设置这些格式，阻止剪贴板监控读取内容。

@@ -774,10 +774,9 @@ export function useTransfer({ toast, setView, setSub }) {
   async function init() {
     try {
       const v = await invoke("transfer_take_view");
-      if (v === "transfer") {
-        setView("transfer");
-        setSub("send");
-      }
+      // 预选视图现在也可能是 "mail"（通知点击打开邮件）；只要可见就切过去。
+      if (v) setView(v);
+      if (v === "transfer") setSub("send");
     } catch {
       /* 无预选 */
     }
