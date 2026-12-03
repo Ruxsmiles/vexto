@@ -685,5 +685,10 @@
   "schema.field.mail.mail_max_attachment_mb.unit": "MB",
   "schema.field.mail.mail_sent_copy.label": "Guardar copia enviada en el servidor",
   "schema.field.mail.mail_sent_copy.help": "La primera versión solo mantiene una lista local; IMAP APPEND llegará después.",
-  "schema.field.mail.mail_mark_read_on_open.label": "Marcar como leído al abrir"
+  "schema.field.mail.mail_mark_read_on_open.label": "Marcar como leído al abrir",
+  "notify.mailTitle": "Correo nuevo · %{account}",
+  "notify.mailBody": "%{subject}\n%{from}",
+  "notify.mailBodyWithCode": "Código %{code}\n%{subject}\n%{from}",
+  "notify.mailBodyMultiple": "Hay varios códigos candidatos; abre el mensaje para comprobarlo\n%{subject}\n%{from}",
+  "notify.mailNoSubject": "(sin asunto)"
 }

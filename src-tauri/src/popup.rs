@@ -77,6 +77,9 @@ static NEW_TASK_PREFILL: std::sync::Mutex<Vec<NewTaskPrefill>> = std::sync::Mute
 /// 主窗口打开后要停在哪个视图（`"transfer"` = 互传页）。托盘「局域网互传…」
 /// 用。同样用「取走」语义：只影响第一次加载，之后用户切走不拉回。
 static PENDING_MAIN_VIEW: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// 新窗口打开时要聚焦的邮件（通知点击）。前端加载完调 `take_pending_mail_focus`。
+static PENDING_MAIL_FOCUS: std::sync::Mutex<Option<(String, u64)>> =
+    std::sync::Mutex::new(None);
 
 /// 前端取走待显示的主窗口视图（可能为 `None`）。
 pub fn take_pending_main_view() -> Option<String> {
@@ -928,6 +931,34 @@ pub fn open_main_window_with_view(app: &AppHandle, view: &str) {
         *g = Some(view.to_string());
     }
     open_main_window(app);
+}
+
+/// 打开工具箱并定位到某封邮件（通知点击）。**必须在主线程调用。**
+///
+/// 窗口已存在时走 `main:mail-focus` 事件；新窗口把目标留在
+/// [`take_pending_mail_focus`] 里，由 MailView 挂载后取走。
+pub fn open_mail_at(app: &AppHandle, account: &str, uid: u64) {
+    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        // 先切到邮件视图，再把具体邮件交给 MailView。
+        let _ = w.emit("main:switch-view", "mail");
+        let _ = w.emit(
+            "main:mail-focus",
+            serde_json::json!({ "account": account, "uid": uid }),
+        );
+        return;
+    }
+    if let Ok(mut g) = PENDING_MAIL_FOCUS.lock() {
+        *g = Some((account.to_string(), uid));
+    }
+    open_main_window_with_view(app, "mail");
+}
+
+/// 取走待聚焦邮件（新窗口首次加载时调用）。
+pub fn take_pending_mail_focus() -> Option<(String, u64)> {
+    PENDING_MAIL_FOCUS.lock().ok().and_then(|mut g| g.take())
 }
 
 /// 打开「收到传输请求」的确认界面。

@@ -260,7 +260,7 @@ where
     uids.sort_unstable();
     uids.dedup();
 
-    let max_bytes = cfg.mail_body_max_kb as u64 * 1024;
+    let max_bytes = cfg.mail_body_max_kb.clamp(16, 512) as u64 * 1024;
     let mut sizes: HashMap<u64, u64> = HashMap::new();
     if !uids.is_empty() {
         let set = uids
@@ -309,7 +309,7 @@ where
         let mut parsed = if too_large {
             parse::parse_headers(raw)
         } else {
-            parse::parse(raw, cfg.mail_body_max_kb)
+            parse::parse(raw, cfg.mail_body_max_kb.clamp(16, 512))
         };
         if parsed.date_ms == 0 {
             parsed.date_ms = item
@@ -319,6 +319,7 @@ where
         }
         let seen = item.flags().any(|f| matches!(f, Flag::Seen));
         let is_new = !reset && uid > previous_last && !cache.is_seen(uidvalidity, uid);
+        let otp = super::otp::candidates_of(&parsed.subject, &parsed.body);
         let meta = MailMeta {
             uid,
             message_id: parsed.message_id.clone(),
@@ -333,7 +334,7 @@ where
             truncated: parsed.truncated,
             too_large,
             parse_error: parsed.parse_error,
-            otp: Vec::new(),
+            otp,
         };
         cache.push(meta.clone());
         cache.mark_seen(uidvalidity, uid);

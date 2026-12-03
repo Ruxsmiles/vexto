@@ -541,11 +541,14 @@ fn finish_ready(app: &AppHandle, path: PathBuf, via: Option<String>, size: u64) 
 fn notify_ready(app: &AppHandle) {
     use rust_i18n::t;
     use tauri_plugin_notification::NotificationExt;
+    let title = t!("notify.updateTitle");
+    let body = t!("notify.updateBody");
+    crate::notify_router::record(&title, &body, crate::notify_router::Target::Update);
     if let Err(e) = app
         .notification()
         .builder()
-        .title(t!("notify.updateTitle"))
-        .body(t!("notify.updateBody"))
+        .title(title)
+        .body(body)
         .show()
     {
         dlog::warn(&format!("update: 发送更新通知失败：{e}"));

@@ -685,5 +685,10 @@
   "schema.field.mail.mail_max_attachment_mb.unit": "MB",
   "schema.field.mail.mail_sent_copy.label": "Save sent copy on server",
   "schema.field.mail.mail_sent_copy.help": "The first version keeps a local Sent list only; IMAP APPEND arrives later.",
-  "schema.field.mail.mail_mark_read_on_open.label": "Mark as read when opened"
+  "schema.field.mail.mail_mark_read_on_open.label": "Mark as read when opened",
+  "notify.mailTitle": "New mail · %{account}",
+  "notify.mailBody": "%{subject}\n%{from}",
+  "notify.mailBodyWithCode": "Code %{code}\n%{subject}\n%{from}",
+  "notify.mailBodyMultiple": "Multiple candidate codes; open the message to check\n%{subject}\n%{from}",
+  "notify.mailNoSubject": "(no subject)"
 }

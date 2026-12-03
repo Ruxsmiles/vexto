@@ -1,8 +1,9 @@
 //! 邮件 IPC 命令。M1 提供收信 / 测试；发信与通知路由在 M2 补齐。
 
 use serde_json::{json, Value};
+use std::time::Duration;
 
-use super::{account, cache, imap, secret, service};
+use super::{account, cache, imap, secret, sent, service, smtp};
 use crate::config;
 
 #[tauri::command]
@@ -33,6 +34,7 @@ pub fn mail_status() -> Value {
         "accounts": cfg.mail_accounts.len(),
         "account_list": list,
         "unread_total": status.unread_total,
+        "mark_read_on_open": cfg.mail_mark_read_on_open,
         "error": status.error,
     })
 }
@@ -72,19 +74,51 @@ pub async fn mail_mark_read(account: String, uid: u64) -> Result<(), String> {
         .ok_or_else(|| "账号不存在".to_string())?;
     imap::mark_read(&acc, uid)
         .await
-        .map_err(|e| e.message().to_string())
+        .map_err(|e| e.message().to_string())?;
+    service::sync_unread_from_cache(&acc.id);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn mail_send(draft: Value) -> Result<Value, String> {
-    let _ = draft;
-    Err("发信将在下一阶段接入".to_string())
+pub async fn mail_send(draft: Value) -> Result<Value, String> {
+    let draft: smtp::Draft =
+        serde_json::from_value(draft).map_err(|e| format!("邮件内容格式不正确：{e}"))?;
+    let cfg = config::load();
+    let acc = account::by_id(&cfg, &draft.account)
+        .cloned()
+        .ok_or_else(|| "账号不存在".to_string())?;
+
+    let acc_for_send = acc.clone();
+    let draft_for_send = draft.clone();
+    let outcome = tokio::time::timeout(
+        smtp::SEND_TIMEOUT + Duration::from_secs(5),
+        tauri::async_runtime::spawn_blocking(move || smtp::send(&acc_for_send, &draft_for_send)),
+    )
+    .await;
+    let message_id = match outcome {
+        Err(_) => return Err("发送超时，请检查网络或 SMTP 设置".to_string()),
+        Ok(Err(e)) => return Err(format!("发送任务失败：{e}")),
+        Ok(Ok(r)) => r?,
+    };
+
+    // 信已经发出去了；本地列表写失败只记日志，不把成功报成失败。
+    let recipients = smtp::recipients_text(&draft);
+    if let Err(e) = sent::append(
+        &acc.id,
+        &recipients,
+        draft.cc.trim(),
+        draft.subject.trim(),
+        &draft.body,
+    ) {
+        crate::dlog::warn(&format!("mail: 写入已发送列表失败：{e}"));
+    }
+    Ok(json!({ "ok": true, "message_id": message_id }))
 }
 
 /// 测试连接：草稿里的明文授权码只在内存里加密后使用，不落盘。
 #[tauri::command]
-pub async fn mail_test_account(account_value: Value) -> Result<Value, String> {
-    let draft: account::MailAccount = serde_json::from_value(account_value)
+pub async fn mail_test_account(account: Value) -> Result<Value, String> {
+    let draft: account::MailAccount = serde_json::from_value(account)
         .map_err(|e| format!("账号配置格式不正确：{e}"))?;
     let mut accounts = vec![draft];
     let warnings = account::normalize_accounts(&mut accounts)?;
@@ -115,11 +149,14 @@ pub async fn mail_test_account(account_value: Value) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn mail_sent_list(limit: u32) -> Vec<Value> {
-    let _ = limit;
-    Vec::new()
+    sent::list(limit.clamp(1, 200) as usize)
+        .into_iter()
+        .filter_map(|m| serde_json::to_value(m).ok())
+        .collect()
 }
 
 #[tauri::command]
 pub fn take_pending_mail_focus() -> Option<Value> {
-    None
+    crate::popup::take_pending_mail_focus()
+        .map(|(account, uid)| json!({ "account": account, "uid": uid }))
 }

@@ -685,5 +685,10 @@
   "schema.field.mail.mail_max_attachment_mb.unit": "MB",
   "schema.field.mail.mail_sent_copy.label": "发送后保存到服务器已发送",
   "schema.field.mail.mail_sent_copy.help": "首版只维护本地已发送列表；写入服务器 Sent 在后续版本提供。",
-  "schema.field.mail.mail_mark_read_on_open.label": "打开邮件时标记为已读"
+  "schema.field.mail.mail_mark_read_on_open.label": "打开邮件时标记为已读",
+  "notify.mailTitle": "新邮件 · %{account}",
+  "notify.mailBody": "%{subject}\n%{from}",
+  "notify.mailBodyWithCode": "验证码 %{code}\n%{subject}\n%{from}",
+  "notify.mailBodyMultiple": "检测到多个候选验证码，请打开邮件查看\n%{subject}\n%{from}",
+  "notify.mailNoSubject": "（无主题）"
 }

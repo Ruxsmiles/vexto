@@ -194,53 +194,9 @@ fn flush_batch(app: &tauri::AppHandle) {
 
 /// 注册「点击通知」的处理器。**只在 setup 里调一次**。
 ///
-/// Windows 的限制（插件文档写明）：只有 toast 还停在屏幕上时才会上报点击，
-/// 已经被收进操作中心的那条点了不会有反应。所以这里做的是「尽力而为」：
-/// 能定位到文件就选中它，定位不到就打开下载列表。
-pub fn register_click(app: &tauri::AppHandle) {
-    let handle = app.clone();
-    let r = app.notification().on_action(move |e| {
-        // 只处理「点了通知本体」；dismiss 之类的忽略
-        if e.action_id() != "tap" {
-            return;
-        }
-        let body = e
-            .notification()
-            .and_then(|n| n.body())
-            .unwrap_or_default()
-            .to_string();
-        let title = e
-            .notification()
-            .and_then(|n| n.title())
-            .unwrap_or_default()
-            .to_string();
-        crate::dlog::dlog(&format!("notify: 点击通知 title={title} body={body}"));
-        // 更新通知（强制更新下载完成）走设置页，不打开下载列表。
-        if crate::update::handle_notification_click(&handle, &title, &body) {
-            return;
-        }
-        let cfg = crate::config::load();
-        if cfg.notify_click_action == "folder" {
-            if let Some(path) = lookup(&body) {
-                if !path.trim().is_empty() {
-                    if let Err(err) = crate::fileops::reveal(&path) {
-                        crate::dlog::dlog(&format!("notify: 打开文件失败：{err}"));
-                    } else {
-                        return;
-                    }
-                }
-            }
-        }
-        // 兜底：打开下载列表。建窗必须在主线程。
-        let a = handle.clone();
-        let _ = handle.run_on_main_thread(move || crate::popup::open_main_window(&a));
-    });
-    if let Err(err) = r {
-        crate::dlog::dlog(&format!("notify: 注册点击回调失败：{err}"));
-    }
-}
-
-fn lookup(body: &str) -> Option<String> {
+/// M2 起由 `notify_router::register_click` 统一接管（更新 / 下载 / 邮件 / 互传）。
+/// 这里保留 `lookup` 给中央路由做下载路径的旧兜底。
+pub(crate) fn lookup(body: &str) -> Option<String> {
     SENT.lock()
         .ok()
         .and_then(|g| g.iter().find(|(b, _)| b == body).map(|(_, p)| p.clone()))
@@ -268,6 +224,13 @@ fn send(app: &tauri::AppHandle, title: &str, body: &str, path: &str) {
             g.drain(0..drop);
         }
     }
+    crate::notify_router::record(
+        title,
+        body,
+        crate::notify_router::Target::Download {
+            path: path.to_string(),
+        },
+    );
     if let Err(e) = app
         .notification()
         .builder()

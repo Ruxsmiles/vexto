@@ -29,6 +29,7 @@ mod lang;
 mod mail;
 mod mem;
 mod notes;
+mod notify_router;
 mod ocr;
 mod ocr_paddle;
 mod popup;
@@ -3585,7 +3586,8 @@ fn main() {
 
             // 点击通知的处理器：**只注册一次**，重复注册会让一次点击触发多次。
             // Windows 只在 toast 还停在屏幕上时上报点击，收进操作中心后就收不到了。
-            crate::download::notify::register_click(&handle);
+            // M2：中央路由统一处理更新 / 下载 / 邮件 / 互传。
+            crate::notify_router::register_click(&handle);
 
             // 邮件服务：启用后独立线程轮询；没有账号也算启动成功。
             if cfg.enable_mail {

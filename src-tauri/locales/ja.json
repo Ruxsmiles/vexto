@@ -685,5 +685,10 @@
   "schema.field.mail.mail_max_attachment_mb.unit": "MB",
   "schema.field.mail.mail_sent_copy.label": "送信後サーバーに保存",
   "schema.field.mail.mail_sent_copy.help": "初版はローカルの送信済みリストのみ。IMAP APPEND は今後対応します。",
-  "schema.field.mail.mail_mark_read_on_open.label": "開いたときに既読にする"
+  "schema.field.mail.mail_mark_read_on_open.label": "開いたときに既読にする",
+  "notify.mailTitle": "新着メール · %{account}",
+  "notify.mailBody": "%{subject}\n%{from}",
+  "notify.mailBodyWithCode": "確認コード %{code}\n%{subject}\n%{from}",
+  "notify.mailBodyMultiple": "候補コードが複数あります。メールを開いて確認してください\n%{subject}\n%{from}",
+  "notify.mailNoSubject": "（件名なし）"
 }

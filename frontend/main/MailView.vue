@@ -104,7 +104,7 @@ async function openMessage(m) {
   } finally {
     detailLoading.value = false;
   }
-  if (m.unread) {
+  if (m.unread && status.value.mark_read_on_open) {
     try {
       await invoke("mail_mark_read", { account: activeId.value, uid: m.uid });
       m.unread = false;
@@ -185,6 +185,8 @@ async function loadSent() {
 
 async function showSent() {
   mode.value = "sent";
+  selected.value = null;
+  detail.value = null;
   await loadSent();
 }
 

@@ -120,7 +120,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     *lock(&g.stop) = Some(token.clone());
     let thread_app = app.clone();
     let account_count = cfg.mail_accounts.len();
-    let handle = std::thread::Builder::new()
+    let handle = match std::thread::Builder::new()
         .name("vexto-mail".to_string())
         .spawn(move || {
             let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -158,7 +158,16 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             *lock(&globals().runtime) = None;
             crate::dlog::dlog("mail: 服务线程已退出");
         })
-        .map_err(|e| format!("无法启动邮件服务线程：{e}"))?;
+    {
+        Ok(h) => h,
+        Err(e) => {
+            *lock(&g.running) = false;
+            let mut st = lock(&g.status);
+            st.running = false;
+            st.error = "邮件服务启动失败".to_string();
+            return Err(format!("无法启动邮件服务线程：{e}"));
+        }
+    };
     *lock(&g.thread) = Some(handle);
     crate::dlog::dlog(&format!("mail: 服务已启动，{account_count} 个账号"));
     Ok(())
@@ -260,11 +269,20 @@ async fn account_loop(
         if stop.is_cancelled() {
             return;
         }
+        if !try_begin(&acc.id) {
+            // 手动刷新正在跑，等下一轮，避免两个任务同时写同一个缓存文件。
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                _ = stop.cancelled() => return,
+            }
+            continue;
+        }
         let result = tokio::select! {
             r = imap::poll_account(&acc, &cfg) => Some(r),
             _ = stop.cancelled() => None,
         };
         let Some(result) = result else {
+            end(&acc.id);
             return;
         };
         match result {
@@ -275,6 +293,7 @@ async fn account_loop(
             Err(err) => {
                 let delay = backoff.fail(&err);
                 report_error(&acc, &err);
+                end(&acc.id);
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => {}
                     _ = stop.cancelled() => return,
@@ -282,6 +301,7 @@ async fn account_loop(
                 continue;
             }
         }
+        end(&acc.id);
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(acc.poll_secs.max(60) as u64)) => {}
             _ = stop.cancelled() => return,
@@ -294,11 +314,11 @@ async fn poll_one(app: &AppHandle, acc: &MailAccount, cfg: &Config) {
         return;
     }
     let result = imap::poll_account(acc, cfg).await;
-    end(&acc.id);
     match result {
         Ok(outcome) => report_ok(app, acc, cfg, outcome),
         Err(err) => report_error(acc, &err),
     }
+    end(&acc.id);
 }
 
 fn report_ok(app: &AppHandle, acc: &MailAccount, cfg: &Config, outcome: imap::PollOutcome) {
@@ -352,6 +372,15 @@ fn report_error(acc: &MailAccount, err: &PollError) {
 /// 未读数（给命令层用，不触发网络）。
 pub fn unread_for(account: &str) -> u32 {
     lock(&globals().unread).get(account).copied().unwrap_or(0)
+}
+
+/// 本地已读操作后同步服务层未读数，避免设置页 / 侧栏徽标滞后到下一轮轮询。
+pub fn sync_unread_from_cache(account: &str) {
+    let g = globals();
+    let n = super::cache::load(account).unread_count();
+    lock(&g.unread).insert(account.to_string(), n);
+    let mut status = lock(&g.status);
+    refresh_unread_total(g, &mut status);
 }
 
 #[cfg(test)]

@@ -116,18 +116,14 @@ function removeItem(item) {
       props.field.key === "openai_profiles"
         ? next
         : props.settings.val("openai_profiles") || [];
-    const pick =
-      props.field.key === "openai_profiles"
-        ? models.length
-          ? "openai:" + models[0].id
-          : vendors[0]
-            ? "vendor:" + vendors[0].id
-            : ""
-        : vendors[0]
-          ? "vendor:" + vendors[0].id
-          : models[0]
-            ? "openai:" + models[0].id
-            : "";
+    const pick = vendors[0]
+      ? "vendor:" + vendors[0].id
+      : models[0]
+        ? "openai:" + models[0].id
+        : // 翻译没有可用实例时回落到内置微软翻译，保持旧行为。
+          prefix === "vendor:" || prefix === "openai:"
+          ? "microsoft"
+          : "";
     props.settings.commit(activeKey, pick);
   }
 }
