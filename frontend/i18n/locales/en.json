@@ -489,9 +489,12 @@
     "notesConfirmDelete": "Confirm delete",
     "notesEmpty": "No notes yet. Click New note to start writing",
     "notesNoMatch": "No matching notes",
-    "notesCount": "{n} notes",
     "notesBlank": "Blank note",
-    "notesPinned": "Pinned"
+    "notesPinned": "Pinned",
+    "notesClear": "Clear",
+    "notesConfirmClear": "Confirm clear",
+    "notesCleared": "Cleared {n} notes (backed up)",
+    "notesOpenCount": "Open {open}/{max} · {total} total"
   },
   "region": {
     "copyTranslation": "Copy translation",

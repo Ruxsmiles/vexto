@@ -489,9 +489,12 @@
     "notesConfirmDelete": "削除の確認",
     "notesEmpty": "メモはまだありません。「新規メモ」から作成できます",
     "notesNoMatch": "一致するメモがありません",
-    "notesCount": "全 {n} 件",
     "notesBlank": "空のメモ",
-    "notesPinned": "固定中"
+    "notesPinned": "固定中",
+    "notesClear": "クリア",
+    "notesConfirmClear": "消去の確認",
+    "notesCleared": "{n} 件のメモを削除しました（バックアップ済み）",
+    "notesOpenCount": "開中 {open}/{max} · 全 {total} 件"
   },
   "region": {
     "copyTranslation": "訳文をコピー",

@@ -2026,6 +2026,13 @@ fn set_tool_enabled(tool_id: String, enabled: bool, app: AppHandle) -> SaveOut {
             crate::popup::close_shot_overlay(&app);
         }
     }
+    if tool_id == "notes" {
+        // 便签启停改变热键集合；停用时把开着的便签窗口一起收掉。
+        warnings.extend(register_hotkeys(&app, &config::load()));
+        if !enabled {
+            crate::notes::window::close_all(&app);
+        }
+    }
     // 托盘右键菜单里这个工具的入口跟着置灰 / 恢复。
     tray::refresh_tool_states();
     SaveOut {

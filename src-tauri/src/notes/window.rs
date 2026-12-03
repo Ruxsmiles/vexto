@@ -63,9 +63,14 @@ pub fn open_note_async(app: &AppHandle, id: String) {
         std::thread::sleep(Duration::from_millis(300));
         let b = a.clone();
         let _ = a.run_on_main_thread(move || {
-            if let Err(e) = open_note_window(&b, &id) {
-                crate::dlog::dlog(&format!("notes: 打开便签 {id} 失败：{e}"));
-                let _ = b.emit("notes:open-failed", e);
+            match open_note_window(&b, &id) {
+                Ok(()) => {
+                    let _ = b.emit("notes:changed", ());
+                }
+                Err(e) => {
+                    crate::dlog::dlog(&format!("notes: 打开便签 {id} 失败：{e}"));
+                    let _ = b.emit("notes:open-failed", e);
+                }
             }
         });
     });
@@ -141,6 +146,23 @@ pub fn destroy_window(app: &AppHandle, id: &str) {
         let _ = win.destroy();
         crate::mem::trim_soon(1200);
     }
+}
+
+/// 停用便签工具时收掉所有便签窗口（包括轻量模式下 hide 挂起的）。
+pub fn close_all(app: &AppHandle) {
+    let ids: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter_map(|label| label.strip_prefix(NOTE_PREFIX).map(str::to_string))
+        .collect();
+    for id in ids {
+        let _ = store::set_window_open(&id, false);
+        if let Some(win) = app.get_webview_window(&label_for(&id)) {
+            let _ = win.destroy();
+        }
+    }
+    lock_open().clear();
+    crate::mem::trim_soon(1200);
 }
 
 pub fn apply_pin(app: &AppHandle, id: &str, pinned: bool) {

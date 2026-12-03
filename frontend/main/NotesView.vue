@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import Icon from "../components/Icon.vue";
 import { useToast } from "../composables/useToast.js";
 import { t } from "../i18n/index.js";
@@ -10,20 +10,16 @@ const invoke = window.__TAURI__.core.invoke;
 const rows = ref([]);
 const keyword = ref("");
 const warning = ref("");
+const total = ref(0);
+const openCount = ref(0);
+const maxOpen = ref(5);
+const clearArmed = ref(false);
 const armed = reactive({});
 const armTimers = new Map();
 const unlisteners = [];
+let clearTimer = null;
+let searchTimer = null;
 let loadSeq = 0;
-
-const filtered = computed(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  if (!kw) return rows.value;
-  return rows.value.filter(
-    (r) =>
-      String(r.title || "").toLowerCase().includes(kw) ||
-      String(r.preview || "").toLowerCase().includes(kw),
-  );
-});
 
 function pad(n) {
   return String(n).padStart(2, "0");
@@ -41,18 +37,31 @@ function errText(e) {
 
 async function load() {
   const seq = ++loadSeq;
+  const query = keyword.value.trim();
   try {
     const [list, st] = await Promise.all([
-      invoke("note_list", { query: null }),
+      invoke("note_list", { query: query || null }),
       invoke("notes_status"),
     ]);
     if (seq !== loadSeq) return;
     rows.value = list || [];
     warning.value = (st && st.storage_warning) || "";
+    total.value = Number(st && st.total) || 0;
+    openCount.value = Number(st && st.open) || 0;
+    maxOpen.value = Number(st && st.max) || 5;
   } catch (e) {
     if (seq === loadSeq) toast.show(errText(e), { kind: "error" });
   }
 }
+
+// 搜索走后端 `note_list(query)`：正文不随列表下发，前端只做展示。
+watch(keyword, () => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    void load();
+  }, 250);
+});
 
 async function newNote() {
   try {
@@ -96,6 +105,30 @@ function onFocus() {
   load();
 }
 
+async function onClear() {
+  if (!total.value) return;
+  if (!clearArmed.value) {
+    clearArmed.value = true;
+    clearTimer = setTimeout(() => {
+      clearArmed.value = false;
+      clearTimer = null;
+    }, 3000);
+    return;
+  }
+  if (clearTimer) {
+    clearTimeout(clearTimer);
+    clearTimer = null;
+  }
+  clearArmed.value = false;
+  try {
+    const n = await invoke("note_clear");
+    toast.show(t("main.notesCleared", { n }), { kind: "success" });
+    await load();
+  } catch (e) {
+    toast.show(errText(e), { kind: "error" });
+  }
+}
+
 onMounted(async () => {
   await load();
   window.addEventListener("focus", onFocus);
@@ -119,6 +152,8 @@ onBeforeUnmount(() => {
     }
   }
   for (const timer of armTimers.values()) clearTimeout(timer);
+  if (clearTimer) clearTimeout(clearTimer);
+  if (searchTimer) clearTimeout(searchTimer);
 });
 </script>
 
@@ -127,7 +162,18 @@ onBeforeUnmount(() => {
     <header class="head">
       <h1>{{ $t("main.navNotes") }}</h1>
       <div class="tools">
-        <span class="notes-total">{{ $t("main.notesCount", { n: filtered.length }) }}</span>
+        <span class="notes-total">
+          {{ $t("main.notesOpenCount", { open: openCount, max: maxOpen, total }) }}
+        </span>
+        <button
+          class="btn"
+          :class="{ armed: clearArmed }"
+          type="button"
+          :disabled="!total"
+          @click="onClear"
+        >
+          {{ clearArmed ? $t("main.notesConfirmClear") : $t("main.notesClear") }}
+        </button>
         <button class="btn btn-primary" type="button" @click="newNote">
           {{ $t("main.notesNew") }}
         </button>
@@ -149,13 +195,13 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="page-body">
-      <div v-if="!filtered.length" class="empty">
+      <div v-if="!rows.length" class="empty">
         <span class="empty-ico"><Icon name="note" :size="30" /></span>
-        <span>{{ rows.length ? $t("main.notesNoMatch") : $t("main.notesEmpty") }}</span>
+        <span>{{ keyword.trim() ? $t("main.notesNoMatch") : $t("main.notesEmpty") }}</span>
       </div>
 
       <div v-else class="notes-list">
-        <article v-for="row in filtered" :key="row.id" class="notes-row">
+        <article v-for="row in rows" :key="row.id" class="notes-row">
           <div class="notes-main" @click="openNote(row)">
             <div class="notes-title">
               <span v-if="row.pinned" class="notes-pin" :title="$t('main.notesPinned')">

@@ -489,9 +489,12 @@
     "notesConfirmDelete": "삭제 확인",
     "notesEmpty": "메모가 없습니다. '새 메모'를 눌러 시작하세요",
     "notesNoMatch": "일치하는 메모가 없습니다",
-    "notesCount": "총 {n}개",
     "notesBlank": "빈 메모",
-    "notesPinned": "고정됨"
+    "notesPinned": "고정됨",
+    "notesClear": "비우기",
+    "notesConfirmClear": "비우기 확인",
+    "notesCleared": "{n}개의 메모를 비웠습니다(백업됨)",
+    "notesOpenCount": "열림 {open}/{max} · 총 {total}개"
   },
   "region": {
     "copyTranslation": "번역문 복사",

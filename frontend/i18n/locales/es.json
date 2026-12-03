@@ -489,9 +489,12 @@
     "notesConfirmDelete": "Confirmar eliminación",
     "notesEmpty": "Aún no hay notas. Pulsa Nueva nota para empezar",
     "notesNoMatch": "No hay notas coincidentes",
-    "notesCount": "{n} notas",
     "notesBlank": "Nota vacía",
-    "notesPinned": "Fijada"
+    "notesPinned": "Fijada",
+    "notesClear": "Vaciar",
+    "notesConfirmClear": "Confirmar vaciado",
+    "notesCleared": "Se vaciaron {n} notas (con copia de seguridad)",
+    "notesOpenCount": "Abiertas {open}/{max} · {total} en total"
   },
   "region": {
     "copyTranslation": "Copiar traducción",

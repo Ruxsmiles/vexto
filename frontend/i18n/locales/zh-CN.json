@@ -489,9 +489,12 @@
     "notesConfirmDelete": "确认删除",
     "notesEmpty": "还没有便签，点「新建便签」开始记录",
     "notesNoMatch": "没有匹配的便签",
-    "notesCount": "共 {n} 条",
     "notesBlank": "空白便签",
-    "notesPinned": "置顶"
+    "notesPinned": "置顶",
+    "notesClear": "清空",
+    "notesConfirmClear": "确认清空",
+    "notesCleared": "已清空 {n} 条便签（已备份）",
+    "notesOpenCount": "已打开 {open}/{max} · 共 {total} 条"
   },
   "region": {
     "copyTranslation": "复制译文",

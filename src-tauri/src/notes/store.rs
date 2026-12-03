@@ -778,6 +778,48 @@ mod tests {
     }
 
     #[test]
+    fn preview_is_capped_and_body_not_exposed_in_list() {
+        let dir = TempDir::new("preview");
+        let mut store = NoteStore::load_from(&dir.path());
+        let id = store.new_note(false).unwrap().id;
+        let body = "字".repeat(300);
+        store.save_note(&id, "", &body).unwrap();
+        let row = &store.list(None)[0];
+        assert_eq!(row.preview.chars().count(), 120);
+        assert!(row.preview.chars().all(|c| c == '字'));
+    }
+
+    #[test]
+    fn query_matches_title_and_body_case_insensitively() {
+        let dir = TempDir::new("query");
+        let mut store = NoteStore::load_from(&dir.path());
+        let id = store.new_note(false).unwrap().id;
+        store.save_note(&id, "Groceries", "Buy MILK").unwrap();
+        assert_eq!(store.list(Some("milk")).len(), 1);
+        assert_eq!(store.list(Some("grocer")).len(), 1);
+        assert_eq!(store.list(Some("missing")).len(), 0);
+    }
+
+    #[test]
+    fn clear_backs_up_notes_and_empty_clear_is_noop() {
+        let dir = TempDir::new("clear-backup");
+        let mut store = NoteStore::load_from(&dir.path());
+        assert_eq!(store.clear().unwrap(), 0);
+        let id = store.new_note(false).unwrap().id;
+        store.save_note(&id, "keepme", "backup-body").unwrap();
+        assert_eq!(store.clear().unwrap(), 1);
+        let trash = fs::read_dir(&dir.0)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("notes-trash-"))
+            .expect("清空前必须留下备份");
+        let text = fs::read_to_string(trash).unwrap();
+        assert!(text.contains("keepme"));
+        assert!(text.contains("backup-body"));
+    }
+
+    #[test]
     fn blank_note_detection_ignores_whitespace() {
         let dir = TempDir::new("blank");
         let mut store = NoteStore::load_from(&dir.path());
