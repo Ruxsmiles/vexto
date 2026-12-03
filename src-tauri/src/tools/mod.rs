@@ -144,6 +144,22 @@ pub enum FieldKind {
         /// 只有「这套配置到底能不能用」需要验证的列表才给：厂商与模型。
         #[serde(skip_serializing_if = "Option::is_none")]
         test_action: Option<&'static str>,
+        /// 列表项与顶层哪个值字段联动「当前使用」（M1 通用化）。
+        /// 例如翻译的 `active_engine`：删除当前项时自动顺位，首次添加时自动选中。
+        /// 不设置 = 纯集合，没有「当前使用」概念（邮件账号就是这种）。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active_key: Option<&'static str>,
+        /// 「当前使用」值的 id 前缀，例如 `vendor:` / `openai:`。
+        /// 只在 `active_key` 存在时有意义。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active_prefix: Option<&'static str>,
+        /// 卡片 / 弹窗里的品牌图标名（`Icon.vue` 的注册名）。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        icon: Option<&'static str>,
+        /// 「测试」命令按这个参数名接收草稿。默认 `profile`（翻译沿用），
+        /// 邮件用 `account`。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        test_arg: Option<&'static str>,
     },
     /// 关于页的富内容块（会话 87）。`part` = `top`（品牌 / 功能 / 链接 / 操作）
     /// 或 `legal`（许可证 / 第三方组件 / 页脚）；内容由 `data_command` 返回。
@@ -402,6 +418,10 @@ impl Field {
                 summary: &[],
                 add_dialog: false,
                 test_action: None,
+                active_key: None,
+                active_prefix: None,
+                icon: None,
+                test_arg: None,
             },
         )
     }
@@ -427,6 +447,38 @@ impl Field {
     pub fn test_action(mut self, cmd: &'static str) -> Self {
         if let FieldKind::List { test_action, .. } = &mut self.kind {
             *test_action = Some(cmd);
+        }
+        self
+    }
+
+    /// 「测试」按钮把草稿放在哪个参数名下（默认 `profile`）。
+    /// 对非 list 字段是空操作。
+    pub fn test_arg(mut self, arg: &'static str) -> Self {
+        if let FieldKind::List { test_arg, .. } = &mut self.kind {
+            *test_arg = Some(arg);
+        }
+        self
+    }
+
+    /// 列表项与顶层值字段联动「当前使用」。`prefix` 是值的 id 前缀。
+    /// 对非 list 字段是空操作。
+    pub fn active(mut self, key: &'static str, prefix: &'static str) -> Self {
+        if let FieldKind::List {
+            active_key,
+            active_prefix,
+            ..
+        } = &mut self.kind
+        {
+            *active_key = Some(key);
+            *active_prefix = Some(prefix);
+        }
+        self
+    }
+
+    /// 卡片 / 弹窗的品牌图标名。对非 list 字段是空操作。
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        if let FieldKind::List { icon: slot, .. } = &mut self.kind {
+            *slot = Some(icon);
         }
         self
     }
@@ -684,6 +736,36 @@ mod tests {
         assert_eq!(v["type"], "switch");
         assert!(v.get("summary").is_none());
         assert!(v.get("add_dialog").is_none());
+    }
+
+    /// 列表通用化（M1）的可选属性只在声明时出现：
+    /// 邮件账号用 icon/test_arg，翻译两张列表用 active 联动。
+    #[test]
+    fn list_optional_wiring_serializes() {
+        let f = Field::list("mail_accounts", "账号", vec![])
+            .add_dialog()
+            .test_action("mail_test_account")
+            .test_arg("account")
+            .icon("mail");
+        let v: Value = serde_json::to_value(&f).unwrap();
+        assert_eq!(v["test_arg"], "account");
+        assert_eq!(v["icon"], "mail");
+        assert!(v.get("active_key").is_none());
+        assert!(v.get("active_prefix").is_none());
+
+        let f = Field::list("vendor_profiles", "厂商", vec![]).active("active_engine", "vendor:");
+        let v: Value = serde_json::to_value(&f).unwrap();
+        assert_eq!(v["active_key"], "active_engine");
+        assert_eq!(v["active_prefix"], "vendor:");
+    }
+
+    /// 不声明时，新属性一个都不该出现在 JSON 里（前端据此退回旧行为）。
+    #[test]
+    fn list_optional_wiring_is_omitted_by_default() {
+        let v: Value = serde_json::to_value(Field::list("p", "P", vec![])).unwrap();
+        for key in ["active_key", "active_prefix", "icon", "test_arg"] {
+            assert!(v.get(key).is_none(), "不该出现 {key}：{v}");
+        }
     }
 
     /// 动态下拉要带上数据源名，前端按它去找候选项（`engines` = 已配置实例）。

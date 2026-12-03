@@ -26,6 +26,7 @@ const tools = useTools();
 const view = ref("");
 const sub = ref("send");
 const tb = ref(null);
+const mailUnread = ref(0);
 
 /* 打开时落在第一个可见工具；当前工具被停用（或深链指向未启用工具）时也落到第一个；
  * 全部停用时清空视图，交给空态兜底。 */
@@ -80,6 +81,7 @@ watch(
 );
 
 let unlistenSwitch = null;
+let unlistenMail = null;
 
 function switchTo(next) {
   if (typeof next !== "string") return;
@@ -101,9 +103,19 @@ function openToolSettings() {
     .catch((e) => toast.show(String(e && e.message ? e.message : e), { kind: "error" }));
 }
 
+async function refreshMailUnread() {
+  try {
+    const st = await window.__TAURI__.core.invoke("mail_status");
+    mailUnread.value = (st && st.unread_total) || 0;
+  } catch {
+    mailUnread.value = 0;
+  }
+}
+
 async function onFocus() {
   await tools.refresh();
   ensureVisible();
+  refreshMailUnread();
 }
 
 onMounted(async () => {
@@ -114,8 +126,12 @@ onMounted(async () => {
   await downloads.init();
   // 传输模块的首次拉取可能较慢，不让它拖住首帧显示（legacy 也是异步初始化）。
   transfer.init();
+  refreshMailUnread();
   unlistenSwitch = await window.__TAURI__.event.listen("main:switch-view", (ev) => {
     switchTo(ev.payload);
+  });
+  unlistenMail = await window.__TAURI__.event.listen("mail:event", () => {
+    refreshMailUnread();
   });
   await nextTick();
   tb.value?.reveal();
@@ -124,6 +140,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onFocus);
   if (unlistenSwitch) unlistenSwitch();
+  if (unlistenMail) unlistenMail();
 });
 </script>
 
@@ -163,6 +180,14 @@ onBeforeUnmount(() => {
               :title="$t('main.runningCount')"
             >
               {{ downloads.counts.value.running }}
+            </span>
+            <span
+              v-if="tool.id === 'mail'"
+              class="nav-badge"
+              :class="{ hidden: !mailUnread }"
+              :title="$t('main.mailUnreadOf', { n: mailUnread })"
+            >
+              {{ mailUnread }}
             </span>
           </button>
         </nav>

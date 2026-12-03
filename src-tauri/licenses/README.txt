@@ -38,5 +38,16 @@ Vexto 的华为分享接收 / 发送为独立实现，仅依据公开协议事�
 协议边界与 clean-room 说明见 docs/08-DECISIONS.md ADR-107 / ADR-108。
 支持系统：HarmonyOS 6.0.1 及以上；HarmonyOS 4.2 的旧华为分享不在支持范围。
 
+邮件工具
+--------
+新增 Rust 依赖：
+  async-imap 0.10（MIT OR Apache-2.0）
+  async-native-tls 0.6（MIT OR Apache-2.0；Windows 上使用系统 SChannel）
+  mail-parser 0.10（Apache-2.0 OR MIT）
+  lettre 0.11（MIT）
+  futures-util 0.3（MIT OR Apache-2.0）
+全部走 native-tls，未引入 openssl-sys / aws-lc-sys / CMake / NASM。
+授权码使用 Windows DPAPI 加密后写入配置，不引入 OAuth2。
+
 Vexto 主程序的依赖均为 MIT / Apache-2.0 / BSD-3-Clause 等宽松许可，
 未引入任何 GPL/AGPL 的 Rust crate（见 docs/07-LICENSING.md §7.5）。

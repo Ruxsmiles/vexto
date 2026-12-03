@@ -1789,7 +1789,8 @@ fn save_tool_config(
         }
     }
 
-    let mut cfg = config::load();
+    let old_cfg = config::load();
+    let mut cfg = old_cfg.clone();
     if let Err(e) = apply_values(&mut cfg, &patch) {
         return SaveOut {
             ok: false,
@@ -1797,6 +1798,30 @@ fn save_tool_config(
             warnings,
         };
     }
+
+    // 3.6) 邮件账号：归一化（预设 / 域名推断 / 夹取）并把明文授权码换成 DPAPI
+    //      密文。任何一步失败都不落盘，配置里绝不允许出现明文。
+    let mail_touched = patch.keys().any(|k| k.starts_with("mail_"));
+    if mail_touched {
+        match crate::mail::account::normalize_accounts(&mut cfg.mail_accounts) {
+            Ok(extra) => warnings.extend(extra),
+            Err(e) => {
+                return SaveOut {
+                    ok: false,
+                    message: e,
+                    warnings,
+                };
+            }
+        }
+        if let Err(e) = crate::mail::account::seal_passwords(&mut cfg, &old_cfg) {
+            return SaveOut {
+                ok: false,
+                message: e,
+                warnings,
+            };
+        }
+    }
+
     if let Err(e) = config::save(&cfg) {
         return SaveOut {
             ok: false,
@@ -1838,6 +1863,12 @@ fn save_tool_config(
         .any(|k| patch.contains_key(*k))
     {
         extension_bridge::restart(app.clone());
+    }
+
+    // 7b) 邮件账号 / 收取参数 / 通知开关变了：后台重启轮询线程。
+    //     不在保存请求里同步 stop+start，避免设置页卡住；服务未启用时只落盘。
+    if mail_touched && cfg.enable_mail {
+        crate::mail::service::restart_async(app.clone());
     }
 
     // 8) 代理变了：`all-proxy` 是 aria2 支持热改的选项，直接推给运行中的 engine。
@@ -3556,6 +3587,13 @@ fn main() {
             // Windows 只在 toast 还停在屏幕上时上报点击，收进操作中心后就收不到了。
             crate::download::notify::register_click(&handle);
 
+            // 邮件服务：启用后独立线程轮询；没有账号也算启动成功。
+            if cfg.enable_mail {
+                if let Err(e) = mail::service::start(&handle) {
+                    dlog::warn(&format!("setup: 邮件服务启动失败：{e}"));
+                }
+            }
+
             tray::build(&handle)?;
 
             // 静默日检：延迟 15 秒再联网，不拖慢启动；失败只记日志。
@@ -3687,6 +3725,8 @@ fn main() {
                     // 传输服务同理：主动停才能关掉 53317 与华为分享的监听。
                     transfer::hub::stop_all();
                     clipboard::stop();
+                    // 邮件轮询线程必须主动取消，否则退出会卡在 join 上。
+                    mail::service::stop();
                     // 「退出时清空已完成记录」：只清终态，出错的任务留着
                     // （用户可能正想排查它为什么失败）。
                     if config::load().clear_finished_on_exit {

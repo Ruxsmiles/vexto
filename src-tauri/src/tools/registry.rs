@@ -156,6 +156,7 @@ mod tests {
                 "translate" => assert_eq!(n, 2, "工具 {id} 应该是两个标签"),
                 "download" => assert_eq!(n, 3, "工具 {id} 应该是三个标签"),
                 "transfer" => assert_eq!(n, 2, "工具 transfer 应该是两个标签"),
+                "mail" => assert_eq!(n, 3, "工具 mail 应该是三个标签"),
                 _ => assert_eq!(n, 1, "工具 {id} 不该有多个 Section"),
             }
         }

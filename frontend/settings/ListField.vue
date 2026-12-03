@@ -51,10 +51,16 @@ function detailFields(item) {
   return itemFields.value.filter((fld) => itemShowIf(fld, item));
 }
 
-// 服务配置卡片用品牌图标：厂商实例按 vendor 区分，OpenAI 兼容实例统一用大模型图标。
+// 服务配置卡片用品牌图标：字段没声明 icon 时沿用翻译的旧规则
+// （厂商实例按 vendor 区分，OpenAI 兼容实例统一用大模型图标）。
+// 邮件等新列表在 schema 里直接声明 icon，前端不认识具体工具。
 function itemIcon(item) {
+  if (props.field.icon) return props.field.icon;
   if (props.field.key === "openai_profiles") return "llm";
-  return item.vendor === "youdao" ? "youdao" : "baidu";
+  if (props.field.key === "vendor_profiles") {
+    return item.vendor === "youdao" ? "youdao" : "baidu";
+  }
+  return "list";
 }
 
 const segmented = (fld) => preferSegmented(toItems(fld.options));
@@ -78,10 +84,11 @@ async function testItem(item) {
   if (testing.has(item.id) || !props.field.test_action) return;
   testing.add(item.id);
   const fresh = JSON.parse(JSON.stringify(item));
+  const arg = props.field.test_arg || "profile";
   let res;
   try {
     res = await window.__TAURI__.core.invoke(props.field.test_action, {
-      profile: fresh,
+      [arg]: fresh,
     });
   } catch (e) {
     res = { ok: false, message: errText(e) };
@@ -94,10 +101,13 @@ async function testItem(item) {
 function removeItem(item) {
   const next = items.value.filter((x) => x.id !== item.id);
   props.settings.commit(props.field.key, next);
-  // 删的正好是「当前使用」→ 顺位：厂商优先、OpenAI 其次。
-  const prefix = props.field.key === "vendor_profiles" ? "vendor:" : "openai:";
-  const ae = String(props.settings.val("active_engine") || "");
+  // 只有声明了 active_key 的列表才有「当前使用」顺位；邮件账号等纯集合不受影响。
+  const activeKey = props.field.active_key;
+  if (!activeKey) return;
+  const prefix = props.field.active_prefix || "";
+  const ae = String(props.settings.val(activeKey) || "");
   if (ae === prefix + item.id || ae === prefix + item.id + ":llm") {
+    // 保留翻译的顺位规则：厂商优先、OpenAI 其次；其他列表直接清空。
     const vendors =
       props.field.key === "vendor_profiles"
         ? next
@@ -106,12 +116,19 @@ function removeItem(item) {
       props.field.key === "openai_profiles"
         ? next
         : props.settings.val("openai_profiles") || [];
-    const pick = vendors[0]
-      ? "vendor:" + vendors[0].id
-      : models[0]
-        ? "openai:" + models[0].id
-        : "microsoft";
-    props.settings.commit("active_engine", pick);
+    const pick =
+      props.field.key === "openai_profiles"
+        ? models.length
+          ? "openai:" + models[0].id
+          : vendors[0]
+            ? "vendor:" + vendors[0].id
+            : ""
+        : vendors[0]
+          ? "vendor:" + vendors[0].id
+          : models[0]
+            ? "openai:" + models[0].id
+            : "";
+    props.settings.commit(activeKey, pick);
   }
 }
 
@@ -133,10 +150,11 @@ function onSave(draft, status) {
   const next = JSON.parse(JSON.stringify(items.value));
   next.push(item);
   props.settings.commit(props.field.key, next);
-  // 第一个添加的直接设为当前使用，否则用户以为没生效
-  if (!String(props.settings.val("active_engine") || "")) {
-    const prefix = props.field.key === "vendor_profiles" ? "vendor:" : "openai:";
-    props.settings.commit("active_engine", prefix + item.id);
+  // 第一个添加的直接设为当前使用，否则用户以为没生效。
+  // 只有声明了 active_key 的列表才这样做（邮件账号没有「当前使用」）。
+  const activeKey = props.field.active_key;
+  if (activeKey && !String(props.settings.val(activeKey) || "")) {
+    props.settings.commit(activeKey, (props.field.active_prefix || "") + item.id);
   }
   dialogOpen.value = false;
 }
@@ -232,6 +250,15 @@ function onSave(draft, status) {
               @update:model-value="patch(item.id, fld.key, $event)"
             />
             <input
+              v-else-if="fld.type === 'number'"
+              class="input"
+              type="number"
+              :min="fld.min"
+              :max="fld.max"
+              :value="item[fld.key] ?? ''"
+              @change="patch(item.id, fld.key, Number($event.target.value))"
+            />
+            <input
               v-else
               class="input"
               :type="fld.type === 'password' ? 'password' : 'text'"
@@ -255,6 +282,7 @@ function onSave(draft, status) {
       :title="addTitle()"
       :fields="itemFields"
       :test-action="field.test_action || ''"
+      :test-arg="field.test_arg || ''"
       @save="onSave"
       @cancel="dialogOpen = false"
     />

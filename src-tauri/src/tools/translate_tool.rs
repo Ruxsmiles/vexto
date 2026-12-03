@@ -157,12 +157,14 @@ impl Tool for Translate {
                     Field::list("vendor_profiles", "已配置的厂商", vendor_item_fields())
                         .summary(&["name", "vendor", "use_llm"])
                         .add_dialog()
-                        .test_action("test_engine_profile"),
+                        .test_action("test_engine_profile")
+                        .active("active_engine", "vendor:"),
                     Field::group("models", "大模型管理"),
                     Field::list("openai_profiles", "已配置的模型", openai_item_fields())
                         .summary(&["name", "model"])
                         .add_dialog()
-                        .test_action("test_engine_profile"),
+                        .test_action("test_engine_profile")
+                        .active("active_engine", "openai:"),
                 ],
             ),
         ]
@@ -388,6 +390,9 @@ mod tests {
                 summary,
                 add_dialog,
                 test_action,
+                active_key,
+                active_prefix,
+                ..
             } => {
                 let keys: Vec<&str> = item_fields.iter().map(|x| x.key).collect();
                 for k in [
@@ -404,6 +409,8 @@ mod tests {
                 assert_eq!(*summary, vec!["name", "vendor", "use_llm"]);
                 assert!(*add_dialog, "新建要走弹窗");
                 assert_eq!(*test_action, Some("test_engine_profile"));
+                assert_eq!(*active_key, Some("active_engine"));
+                assert_eq!(*active_prefix, Some("vendor:"));
             }
             other => panic!("应该是 list 字段，实际：{other:?}"),
         }
@@ -453,6 +460,9 @@ mod tests {
                 summary,
                 add_dialog,
                 test_action,
+                active_key,
+                active_prefix,
+                ..
             } => {
                 let keys: Vec<&str> = item_fields.iter().map(|x| x.key).collect();
                 for k in ["name", "base", "model", "key", "prompt"] {
@@ -461,6 +471,8 @@ mod tests {
                 assert_eq!(*summary, vec!["name", "model"]);
                 assert!(*add_dialog);
                 assert_eq!(*test_action, Some("test_engine_profile"));
+                assert_eq!(*active_key, Some("active_engine"));
+                assert_eq!(*active_prefix, Some("openai:"));
             }
             other => panic!("应该是 list 字段，实际：{other:?}"),
         }

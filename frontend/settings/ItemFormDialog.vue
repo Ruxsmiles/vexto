@@ -10,6 +10,7 @@ const props = defineProps({
   title: { type: String, default: "" },
   fields: { type: Array, default: () => [] },
   testAction: { type: String, default: "" },
+  testArg: { type: String, default: "" },
 });
 const emit = defineEmits(["save", "cancel"]);
 
@@ -40,12 +41,18 @@ function setValue(key, value) {
   dialogStatus.value = "idle";
 }
 
+function onNumberInput(key, e) {
+  const raw = e.target.value;
+  setValue(key, raw === "" ? "" : Number(raw));
+}
+
 async function test() {
   if (testing.value || !props.testAction) return;
   testing.value = true;
+  const arg = props.testArg || "profile";
   try {
     const res = await window.__TAURI__.core.invoke(props.testAction, {
-      profile: JSON.parse(JSON.stringify(draft)),
+      [arg]: JSON.parse(JSON.stringify(draft)),
     });
     dialogStatus.value = res && res.ok !== false ? "ok" : "bad";
   } catch {
@@ -68,7 +75,14 @@ function save() {
       String(draft.model || "").trim() ||
       t("settings.listUnnamed");
   }
-  emit("save", JSON.parse(JSON.stringify(draft)), dialogStatus.value);
+  // 空的数字字段不提交：后端 serde 默认值（端口 993/465、轮询 120s）才有机会生效。
+  const out = JSON.parse(JSON.stringify(draft));
+  for (const fld of props.fields) {
+    if (fld.type === "number" && (out[fld.key] === "" || out[fld.key] == null)) {
+      delete out[fld.key];
+    }
+  }
+  emit("save", out, dialogStatus.value);
 }
 
 function focusFirst() {
@@ -111,6 +125,16 @@ onMounted(focusFirst);
             :model-value="String(draft[fld.key] ?? '')"
             :options="fld.options || []"
             @update:model-value="setValue(fld.key, $event)"
+          />
+          <input
+            v-else-if="fld.type === 'number'"
+            class="input"
+            type="number"
+            :min="fld.min"
+            :max="fld.max"
+            :value="draft[fld.key] ?? ''"
+            @input="onNumberInput(fld.key, $event)"
+            @keydown.enter.prevent="$event.target.blur()"
           />
           <input
             v-else

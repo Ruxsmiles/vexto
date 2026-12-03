@@ -61,9 +61,27 @@ hmac = "0.12"
 sha1 = "0.10"
 # transfer/server.rs 自建一个 2 worker 的 tokio 运行时跑发现与 HTTP 服务，
 # 不占用 Tauri 的 async_runtime；lanflare-core 内部就是 tokio 生态。
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 # 发送侧取消令牌（TransferOptions::cancel_token 的类型），lanflare 同款。
 tokio-util = "0.7"
+
+# ── 邮件（M1 / M2）──
+# IMAP / MIME 解析 / SMTP 全部走 native-tls（Windows 上是 SChannel）。
+# 禁止 openssl / aws-lc / CMake / NASM（03 §3.2）；验收用
+# `cargo tree -i openssl-sys` / `cargo tree -i aws-lc-sys` 必须无输出。
+async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+# async-imap 0.10 自身不带 TLS，官方文档要求用 async-native-tls 包一层。
+async-native-tls = { version = "0.6", default-features = false, features = ["runtime-tokio"] }
+mail-parser = { version = "0.10", default-features = false, features = ["full_encoding"] }
+lettre = { version = "0.11", default-features = false, features = [
+    "smtp-transport",
+    "builder",
+    "native-tls",
+    "pool",
+    "hostname",
+] }
+# async-imap 的 fetch 返回 Stream；`lettre` 的 pool 已经带它，这里只提升为直接依赖。
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 # 本地语种检测（S2.5 用）。MIT 许可（不是 GPL，符合 07-LICENSING）。
 # 选它而不是 lingua：whatlang 无外部数据文件、编译产物小，lingua 会带 ~50 MB 语料。
@@ -128,6 +146,9 @@ windows = { version = "0.62", features = [
     # RegCreateKeyExW 被 gate 在 Win32_Security 下（开机自启要创建 Run 键）。
     # 只放开绑定，不引入新 crate。
     "Win32_Security",
+    # CryptProtectData / CryptUnprotectData：邮件授权码用 DPAPI 加密（M1）。
+    # 同一个 windows crate，只开 feature，不新增下载。
+    "Win32_Security_Cryptography",
     # MultiByteToWideChar：文件名不是 UTF-8 时按系统 ANSI 代码页（简中为 936）
     # 兜底解码，否则中文站点给的百分号文件名会变成一串 U+FFFD。
     "Win32_Globalization",
