@@ -1,6 +1,7 @@
 {
   "_version": 1,
-  "about.attribution": "本プロジェクトは Pot、ShareX、Rayburst、LocalSend などのオープンソースプロジェクトの機能と設計を参考にしていますが、ソースコードはコピーしていません。著作権と商標は各作者に帰属します。",
+  "about.attribution": "本プロジェクトは Pot、ShareX、Rayburst、LocalSend などのオープンソースプロジェクトの機能と設計を参考にしていますが、ソースコードはコピーしていません。著作権と商標は各作者に帰属します。ファーウェイシェアプロトコルは公開されたプロトコル事実に基づいて独立実装しており、anDrop / nekodrop の GPL コードは含みません。",
+  "about.component.huawei": "ファーウェイシェア依存ライブラリ",
   "about.component.paddleocr": "PaddleOCR モデル",
   "about.diag.config": "設定",
   "about.diag.logs": "ログ",
@@ -9,7 +10,7 @@
   "about.feature.download.title": "ダウンロード",
   "about.feature.screenshot.desc": "範囲 / 全画面 / ウィンドウ · スクロールキャプチャ · ピン留め",
   "about.feature.screenshot.title": "スクリーンショット OCR",
-  "about.feature.transfer.desc": "LocalSend 互換 · 暗号化転送",
+  "about.feature.transfer.desc": "LocalSend 互換 · ファーウェイシェア送受信 · 暗号化",
   "about.feature.clipboard.title": "クリップボード",
   "about.feature.clipboard.desc": "テキスト履歴 · 検索 · 翻訳",
   "about.feature.transfer.title": "LAN 転送",

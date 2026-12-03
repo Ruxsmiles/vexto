@@ -1,6 +1,7 @@
 {
   "_version": 1,
-  "about.attribution": "이 프로젝트는 Pot, ShareX, Rayburst, LocalSend 등의 오픈 소스 프로젝트의 기능과 디자인을 참고했지만 소스 코드를 복사하지 않았습니다. 관련 저작권과 상표는 각 저자에게 있습니다.",
+  "about.attribution": "이 프로젝트는 Pot, ShareX, Rayburst, LocalSend 등의 오픈 소스 프로젝트의 기능과 디자인을 참고했지만 소스 코드를 복사하지 않았습니다. 관련 저작권과 상표는 각 저자에게 있습니다. 화웨이 공유 프로토콜은 공개된 프로토콜 사실을 바탕으로 독립 구현했으며 anDrop / nekodrop의 GPL 코드를 포함하지 않습니다.",
+  "about.component.huawei": "화웨이 공유 의존성",
   "about.component.paddleocr": "PaddleOCR 모델",
   "about.diag.config": "설정",
   "about.diag.logs": "로그",
@@ -9,7 +10,7 @@
   "about.feature.download.title": "다운로드",
   "about.feature.screenshot.desc": "영역 / 전체 화면 / 창 · 스크롤 캡처 · 고정",
   "about.feature.screenshot.title": "스크린샷 OCR",
-  "about.feature.transfer.desc": "LocalSend 호환 · 암호화 전송",
+  "about.feature.transfer.desc": "LocalSend 호환 · 화웨이 공유 수신/발신 · 암호화",
   "about.feature.clipboard.title": "클립보드",
   "about.feature.clipboard.desc": "텍스트 기록 · 검색 · 번역",
   "about.feature.transfer.title": "LAN 전송",

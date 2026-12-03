@@ -129,6 +129,11 @@ pub fn info() -> AboutInfo {
                 license: "Apache-2.0",
             },
             AboutComponent {
+                name: t!("about.component.huawei").into_owned(),
+                version: "—",
+                license: "MIT / Apache-2.0 / BSD-3-Clause",
+            },
+            AboutComponent {
                 name: t!("about.component.paddleocr").into_owned(),
                 version: "—",
                 license: "Apache-2.0",

@@ -28,7 +28,7 @@
 | 截图 | 区域 / 全屏 / 活动窗口截图；框选区域 OCR 翻译；滚动长图；钉屏；选框内直接标注（矩形 / 椭圆 / 箭头 / 画笔 / 文字 / 马赛克，支持选中 / 移动 / 缩放 / 文字编辑）并预览裁头尾；全屏截图右下角缩略图反馈 |
 | 下载 | HTTPS / BT / magnet 下载，aria2c sidecar，空闲自动退出 |
 | 浏览器接管 | 安装 [Vexto Connect](https://github.com/Ruxsmiles/vexto-connect) 后，Edge / Chrome / Firefox 与国内 Chromium 套壳浏览器的下载可交给 Vexto |
-| 局域网传文件 | 与官方 LocalSend 互通，接收 / 发送 / 历史 / 校验 |
+| 局域网传文件 | 与官方 LocalSend 互通；华为分享接收 / 发送（HarmonyOS 6.0.1+）；接收 / 发送 / 历史 / 校验 |
 | 剪贴板 | 记录本机剪贴板文本（默认 300 条 / 2 MiB），可搜索、复制、就地翻译；默认跳过密码管理器标记的内容；只保存在本机 |
 | 界面语言 | 简体中文 / English / 日本語 / 한국어 / Español，默认跟随系统，设置里即时切换 |
 | 外观 | 明亮 / 暗色 / 跟随系统，六种主色调 + 取色器 |
@@ -123,6 +123,7 @@ Vexto 本身不直接注入浏览器。要让网页下载进入 Vexto，需要�
 - 安装器不自动配置防火墙。
 - 截图按虚拟屏幕处理，多显示器时是一整张。
 - 剪贴板只记录文本，图片 / 富文本不记录；历史保存在本机 JSON，默认 300 条 / 2 MiB。
+- 华为分享（接收 / 发送）仅支持 **HarmonyOS 6.0.1 及以上**；HarmonyOS 4.2 的旧版华为分享协议不兼容，检测不到属预期。首次接收需手机在华为分享里选「所有人可见」。
 
 ## 升级
 
@@ -175,6 +176,7 @@ ui/                前端构建产物（Tauri 直接读取）
 - aria2c：GPLv2（`aria2-COPYING` / `aria2-VERSION.txt`）
 - PaddleOCR PP-OCRv4 模型：Apache-2.0（`paddleocr-models-NOTICE.txt`）
 - pure-onnx-ocr：Apache-2.0（`pure-onnx-ocr-Apache-2.0.txt`）
+- 华为分享协议：独立实现，未包含 anDrop / nekodrop 的 GPL 代码；新增 `rsa` / `aes-gcm` / `hmac` / `sha1` / `sha2` / `base64` / `if-addrs` / `uuid` 均为 MIT / Apache-2.0 / BSD-3-Clause（详见 `src-tauri/licenses/README.txt`）
 
 本程序以 **GNU GPL-3.0** 协议开源，全文见仓库根 `LICENSE`。第三方组件仍按各自许可分发。
 

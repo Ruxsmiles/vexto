@@ -28,7 +28,7 @@ A lightweight Windows tray toolbox that combines select-to-translate, screenshot
 | Screenshots | Region / fullscreen / active-window capture; OCR-translate a selected region; scrolling capture; pin to screen; annotate directly in the selection (rectangle / ellipse / arrow / pen / text / mosaic, with select / move / resize / edit) and trim edges in preview; fullscreen captures show a thumbnail confirmation |
 | Downloads | HTTPS / BT / magnet downloads through an aria2c sidecar that exits when idle |
 | Browser takeover | With [Vexto Connect](https://github.com/Ruxsmiles/vexto-connect) installed, downloads from Edge / Chrome / Firefox and Chromium-based browsers can be handed to Vexto |
-| LAN transfer | Interoperates with official LocalSend: receive / send / history / verification |
+| LAN transfer | Works with official LocalSend; Huawei Share receive / send (HarmonyOS 6.0.1+); receive / send / history / verification |
 | Clipboard | Records local clipboard text (300 entries / 2 MiB by default) with search, copy and inline translation; password-manager exclusions are respected; stays on this PC |
 | UI language | Simplified Chinese / English / 日本語 / 한국어 / Español; follows the system by default and switches instantly in Settings |
 | Appearance | Light / Dark / Follow system, six accent colors plus a color picker |
@@ -123,6 +123,7 @@ Task Manager groups WebView2 child processes under “WebView2 manager”, separ
 - The installer does not configure the firewall automatically.
 - Screenshots treat the virtual screen as one image; multi-monitor setups are captured as a single desktop.
 - Clipboard history records text only; images / rich text are not stored. History is a local JSON file with 300 entries / 2 MiB by default.
+- Huawei Share (receive / send) requires **HarmonyOS 6.0.1 or later**. The legacy Huawei Share protocol on HarmonyOS 4.2 is not compatible, so it will not detect this PC. For the first receive, choose "Everyone visible" on the phone's Huawei Share panel.
 
 ## Upgrade
 
@@ -175,6 +176,7 @@ Third-party components and their license texts are in `src-tauri/licenses/`:
 - aria2c: GPLv2 (`aria2-COPYING` / `aria2-VERSION.txt`)
 - PaddleOCR PP-OCRv4 model: Apache-2.0 (`paddleocr-models-NOTICE.txt`)
 - pure-onnx-ocr: Apache-2.0 (`pure-onnx-ocr-Apache-2.0.txt`)
+- Huawei Share protocol: independently implemented, with no GPL code from anDrop or nekodrop; the added `rsa` / `aes-gcm` / `hmac` / `sha1` / `sha2` / `base64` / `if-addrs` / `uuid` crates are MIT / Apache-2.0 / BSD-3-Clause (see `src-tauri/licenses/README.txt`)
 
 This program is released under **GNU GPL-3.0**; see `LICENSE` at the repository root. Third-party components remain under their respective licenses.
 

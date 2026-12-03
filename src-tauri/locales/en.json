@@ -1,6 +1,7 @@
 {
   "_version": 1,
-  "about.attribution": "This project draws on the features and design of Pot, ShareX, Rayburst, LocalSend and other open-source projects, without copying their source code; copyrights and trademarks belong to their respective authors.",
+  "about.attribution": "This project draws on the features and design of Pot, ShareX, Rayburst, LocalSend and other open-source projects, without copying their source code; copyrights and trademarks belong to their respective authors. The Huawei Share protocol is independently implemented from public protocol facts and contains no GPL code from anDrop or nekodrop.",
+  "about.component.huawei": "Huawei Share protocol deps",
   "about.component.paddleocr": "PaddleOCR model",
   "about.diag.config": "Config",
   "about.diag.logs": "Logs",
@@ -9,7 +10,7 @@
   "about.feature.download.title": "Downloads",
   "about.feature.screenshot.desc": "Region / full screen / window · Scrolling capture · Pin",
   "about.feature.screenshot.title": "Screenshot OCR",
-  "about.feature.transfer.desc": "LocalSend compatible · Encrypted transfer",
+  "about.feature.transfer.desc": "LocalSend compatible · Huawei Share receive/send · Encrypted",
   "about.feature.clipboard.title": "Clipboard",
   "about.feature.clipboard.desc": "Text history · search · translate",
   "about.feature.transfer.title": "LAN transfer",

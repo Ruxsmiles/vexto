@@ -26,5 +26,17 @@ PaddleOCR PP-OCRv4 模型（截图 / 预览 OCR）
 许可全文：pure-onnx-ocr-Apache-2.0.txt
 推理库 pure-onnx-ocr / tract 同为 Apache-2.0。
 
-Vexto 主程序的依赖均为 MIT / Apache-2.0 等宽松许可，
+华为分享协议实现
+----------------
+Vexto 的华为分享接收 / 发送为独立实现，仅依据公开协议事实，
+未拷贝 anDrop（GPL-3.0-only）或 nekodrop（GPL-2.0）的源码、注释或文档。
+新增 Rust 依赖：
+  rsa 0.9 / aes-gcm 0.10 / hmac 0.12 / sha1 0.10 / sha2 0.10 /
+  base64 0.22 / uuid 1 / if-addrs 0.13
+许可：MIT OR Apache-2.0；if-addrs 为 MIT OR BSD-3-Clause。
+未引入 GPL/AGPL 的 Rust crate。
+协议边界与 clean-room 说明见 docs/08-DECISIONS.md ADR-107 / ADR-108。
+支持系统：HarmonyOS 6.0.1 及以上；HarmonyOS 4.2 的旧华为分享不在支持范围。
+
+Vexto 主程序的依赖均为 MIT / Apache-2.0 / BSD-3-Clause 等宽松许可，
 未引入任何 GPL/AGPL 的 Rust crate（见 docs/07-LICENSING.md §7.5）。
