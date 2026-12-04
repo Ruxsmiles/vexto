@@ -28,6 +28,8 @@
   padding: var(--sp-4) 14px var(--sp-2);
   background: var(--bg-side);
   border-right: 1px solid var(--border-default);
+  transition: flex-basis var(--dur-fast) var(--ease-out),
+    padding var(--dur-fast) var(--ease-out);
 }
 
 .nav {
@@ -87,6 +89,55 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 侧栏折叠：只留图标，徽标贴右上角；状态存 localStorage。 */
+.side.collapsed {
+  flex-basis: 56px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.side.collapsed .nav-label { display: none; }
+.side.collapsed .nav-item {
+  justify-content: center;
+  gap: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+.side.collapsed .nav-item.active::before { left: -8px; }
+.side.collapsed .nav-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  padding: 0 3px;
+  font-size: 9px;
+}
+.side.collapsed .side-foot { display: none; }
+
+.nav-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  width: 100%;
+  margin-top: var(--sp-2);
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+.nav-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
+.side.collapsed .nav-toggle {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
 }
 /* 主菜单徽标：进行中的任务数（0 时 JS 隐藏） */
 .nav-badge {

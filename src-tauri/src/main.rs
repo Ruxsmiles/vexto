@@ -716,7 +716,7 @@ fn register_hotkeys(app: &AppHandle, cfg: &config::Config) -> Vec<String> {
         list.push((
             "便签热键",
             cfg.hotkey_notes.clone(),
-            Box::new(|a: &AppHandle| crate::notes::window::hotkey_pressed(a)),
+            Box::new(|a: &AppHandle| crate::notes::tabs::hotkey_pressed(a)),
         ));
     }
     hotkey::register_all(app, list)
@@ -2062,7 +2062,7 @@ fn set_tool_enabled(tool_id: String, enabled: bool, app: AppHandle) -> SaveOut {
         // 便签启停改变热键集合；停用时把开着的便签窗口一起收掉。
         warnings.extend(register_hotkeys(&app, &config::load()));
         if !enabled {
-            crate::notes::window::close_all(&app);
+            crate::notes::tabs::close_all(&app);
         }
     }
     // 托盘右键菜单里这个工具的入口跟着置灰 / 恢复。
@@ -3431,6 +3431,8 @@ fn main() {
             notes::commands::note_get,
             notes::commands::note_new,
             notes::commands::note_open,
+            notes::commands::note_set_active,
+            notes::commands::note_window_state,
             notes::commands::note_save,
             notes::commands::note_set_geometry,
             notes::commands::note_toggle_pin,
@@ -3743,7 +3745,7 @@ fn main() {
                     open_settings(app);
                 }
                 // 上次退出的便签窗口按配置恢复（工具停用时不恢复）。
-                crate::notes::window::restore_on_start(app);
+                crate::notes::tabs::restore_on_start(app);
             }
             // 常驻程序要挡住「最后一个窗口关掉就退出」的默认行为。
             // 真正退出时主动关掉 sidecar：--stop-with-process 是兜底，但主动

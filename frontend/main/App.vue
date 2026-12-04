@@ -26,6 +26,12 @@ const tools = useTools();
 const view = ref("");
 const sub = ref("send");
 const tb = ref(null);
+const navCollapsed = ref(localStorage.getItem("vexto.navCollapsed") === "1");
+
+function toggleNav() {
+  navCollapsed.value = !navCollapsed.value;
+  localStorage.setItem("vexto.navCollapsed", navCollapsed.value ? "1" : "0");
+}
 const mailUnread = ref(0);
 
 /* 打开时落在第一个可见工具；当前工具被停用（或深链指向未启用工具）时也落到第一个；
@@ -161,13 +167,14 @@ onBeforeUnmount(() => {
     </TitleBar>
 
     <div class="app">
-      <aside class="side">
+      <aside class="side" :class="{ collapsed: navCollapsed }">
         <nav class="nav">
           <button
             v-for="tool in tools.visible.value"
             :key="tool.id"
             class="nav-item"
             :class="{ active: view === tool.id }"
+            :title="$t(tool.labelKey)"
             type="button"
             @click="setView(tool.id)"
           >
@@ -191,6 +198,19 @@ onBeforeUnmount(() => {
             </span>
           </button>
         </nav>
+
+        <button
+          class="nav-toggle"
+          type="button"
+          :title="navCollapsed ? $t('main.navExpand') : $t('main.navCollapse')"
+          :aria-label="navCollapsed ? $t('main.navExpand') : $t('main.navCollapse')"
+          @click="toggleNav"
+        >
+          <Icon :name="navCollapsed ? 'arrow-right' : 'arrow-left'" :size="14" />
+          <span class="nav-label">
+            {{ navCollapsed ? $t("main.navExpand") : $t("main.navCollapse") }}
+          </span>
+        </button>
 
         <div class="side-foot">
           <span id="global" class="num">{{ speedText }}</span>

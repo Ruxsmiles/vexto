@@ -383,9 +383,24 @@ impl NoteStore {
         Ok(!pinned)
     }
 
-    pub fn set_window_open(&mut self, id: &str, open: bool) -> Result<(), String> {
-        let note = self.find_mut(id).ok_or_else(not_found)?;
-        note.window_open = open;
+    /// 单窗口标签页：只把当前活动便签标记为 opened，其余全部 false。
+    pub fn set_active(&mut self, id: &str) -> Result<(), String> {
+        let mut found = false;
+        for note in &mut self.notes {
+            let active = note.id == id;
+            found |= active;
+            note.window_open = active;
+        }
+        if !found {
+            return Err(not_found());
+        }
+        self.save()
+    }
+
+    pub fn clear_window_open(&mut self) -> Result<(), String> {
+        for note in &mut self.notes {
+            note.window_open = false;
+        }
         self.save()
     }
 
@@ -571,8 +586,12 @@ pub fn toggle_pin(id: &str) -> Result<bool, String> {
     lock().toggle_pin(id)
 }
 
-pub fn set_window_open(id: &str, open: bool) -> Result<(), String> {
-    lock().set_window_open(id, open)
+pub fn set_active(id: &str) -> Result<(), String> {
+    lock().set_active(id)
+}
+
+pub fn clear_window_open() -> Result<(), String> {
+    lock().clear_window_open()
 }
 
 pub fn delete(id: &str) -> Result<bool, String> {

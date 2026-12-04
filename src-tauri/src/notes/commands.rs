@@ -1,11 +1,10 @@
-//! 便签的 IPC 命令。存储逻辑在 `store.rs`，窗口管理在 `window.rs`。
+//! 便签的 IPC 命令。存储逻辑在 `store.rs`，单窗口/标签页在 `tabs.rs`。
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
-use super::{store, window};
+use super::{store, tabs};
 
-/// 工具箱列表：只返回元数据 + 预览，不把正文塞进 IPC。
 #[tauri::command]
 pub fn note_list(query: Option<String>) -> Vec<Value> {
     store::list(query)
@@ -24,12 +23,10 @@ pub fn note_get(id: String, window: tauri::WebviewWindow) -> Result<Value, Strin
 #[tauri::command]
 pub fn note_new(app: AppHandle) -> Result<Value, String> {
     let cfg = crate::config::load();
-    if window::open_count() >= cfg.notes_max_open.clamp(1, 10) as usize {
-        return Err(window::limit_error());
-    }
     let note = store::new_note(cfg.notes_default_pinned)?;
-    window::open_note_async(&app, note.id.clone());
-    let meta = json!({
+    tabs::open(&app, Some(note.id.clone()))?;
+    notify(&app);
+    Ok(json!({
         "id": note.id,
         "title": note.title,
         "preview": "",
@@ -37,19 +34,25 @@ pub fn note_new(app: AppHandle) -> Result<Value, String> {
         "updated_ms": note.updated_ms,
         "pinned": note.pinned,
         "window_open": note.window_open,
-    });
-    notify(&app);
-    Ok(meta)
+    }))
 }
 
 #[tauri::command]
 pub fn note_open(id: String, app: AppHandle) -> Result<(), String> {
     store::get(&id)?;
-    if !window::is_open(&id) && window::open_count() >= window_max() {
-        return Err(window::limit_error());
-    }
-    window::open_note_async(&app, id);
-    Ok(())
+    tabs::open(&app, Some(id))
+}
+
+#[tauri::command]
+pub fn note_set_active(id: String, app: AppHandle) -> Result<(), String> {
+    tabs::set_active(&app, &id)
+}
+
+#[tauri::command]
+pub fn note_window_state() -> Value {
+    json!({
+        "active": tabs::active_id(),
+    })
 }
 
 #[tauri::command]
@@ -74,7 +77,7 @@ pub fn note_set_geometry(id: String, x: i32, y: i32, w: u32, h: u32) -> Result<(
 #[tauri::command]
 pub fn note_toggle_pin(id: String, app: AppHandle) -> Result<bool, String> {
     let pinned = store::toggle_pin(&id)?;
-    window::apply_pin(&app, &id, pinned);
+    tabs::apply_pin(&app, &id, pinned);
     notify(&app);
     Ok(pinned)
 }
@@ -83,7 +86,7 @@ pub fn note_toggle_pin(id: String, app: AppHandle) -> Result<bool, String> {
 pub fn note_delete(id: String, app: AppHandle) -> Result<bool, String> {
     let ok = store::delete(&id)?;
     if ok {
-        window::destroy_window(&app, &id);
+        tabs::after_delete(&app, &id);
     }
     notify(&app);
     Ok(ok)
@@ -91,52 +94,39 @@ pub fn note_delete(id: String, app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn note_clear(app: AppHandle) -> Result<u32, String> {
-    let ids: Vec<String> = store::list(None).into_iter().map(|meta| meta.id).collect();
     let n = store::clear()?;
-    for id in ids {
-        window::destroy_window(&app, &id);
-    }
+    tabs::close_all(&app);
     notify(&app);
     Ok(n)
 }
 
 #[tauri::command]
-pub fn note_close(
-    id: String,
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-) -> Result<(), String> {
-    let id = resolve_id(id, &window);
-    window::close_note_window(&app, &id, true)?;
+pub fn note_close(app: AppHandle) -> Result<(), String> {
+    tabs::close(&app)?;
     notify(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn note_collapse(id: String, app: AppHandle) -> Result<(), String> {
-    window::collapse_note_window(&app, &id)
+pub fn note_collapse(app: AppHandle) -> Result<(), String> {
+    tabs::collapse(&app)
 }
 
 #[tauri::command]
-pub fn note_expand(id: String, app: AppHandle) -> Result<(), String> {
-    window::expand_note_window(&app, &id)
+pub fn note_expand(app: AppHandle) -> Result<(), String> {
+    tabs::expand(&app)
 }
 
 #[tauri::command]
-pub fn notes_status() -> Value {
+pub fn notes_status(app: AppHandle) -> Value {
     json!({
-        "open": window::open_count(),
-        "max": window_max(),
+        "open": if tabs::window_open(&app) { 1 } else { 0 },
+        "max": 1,
         "total": store::total(),
         "storage_warning": store::warning(),
     })
 }
 
-fn window_max() -> usize {
-    crate::config::load().notes_max_open.clamp(1, 10) as usize
-}
-
-/// 前端 `noteId` 为空时用当前窗口 label 兜底，避免关闭按钮静默失效。
 fn resolve_id(id: String, window: &tauri::WebviewWindow) -> String {
     if !id.is_empty() {
         return id;

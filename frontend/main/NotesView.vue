@@ -11,8 +11,6 @@ const rows = ref([]);
 const keyword = ref("");
 const warning = ref("");
 const total = ref(0);
-const openCount = ref(0);
-const maxOpen = ref(5);
 const clearArmed = ref(false);
 const armed = reactive({});
 const armTimers = new Map();
@@ -47,8 +45,6 @@ async function load() {
     rows.value = list || [];
     warning.value = (st && st.storage_warning) || "";
     total.value = Number(st && st.total) || 0;
-    openCount.value = Number(st && st.open) || 0;
-    maxOpen.value = Number(st && st.max) || 5;
   } catch (e) {
     if (seq === loadSeq) toast.show(errText(e), { kind: "error" });
   }
@@ -163,7 +159,7 @@ onBeforeUnmount(() => {
       <h1>{{ $t("main.navNotes") }}</h1>
       <div class="tools">
         <span class="notes-total">
-          {{ $t("main.notesOpenCount", { open: openCount, max: maxOpen, total }) }}
+          {{ $t("main.notesTotal", { total }) }}
         </span>
         <button
           class="btn"

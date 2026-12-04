@@ -2,4 +2,5 @@
 
 pub mod commands;
 pub mod store;
+pub mod tabs;
 pub mod window;

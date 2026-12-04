@@ -61,10 +61,21 @@ body {
   color: var(--accent);
 }
 
-.note-title {
+.note-drag-fill {
   flex: 1 1 auto;
   min-width: 0;
-  height: 26px;
+  height: 100%;
+}
+
+.note-title-row {
+  flex: 0 0 auto;
+  padding: var(--sp-2) var(--sp-3) 0;
+}
+
+.note-title {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
   padding: 0 var(--sp-2);
   border: 0;
   border-radius: var(--r-sm);

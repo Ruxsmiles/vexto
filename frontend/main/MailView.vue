@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .mail-body {
   display: grid;
-  grid-template-columns: 180px minmax(220px, 320px) minmax(0, 1fr);
+  grid-template-columns: 150px minmax(180px, 240px) minmax(0, 1fr);
   min-height: 0;
   flex: 1 1 auto;
 }

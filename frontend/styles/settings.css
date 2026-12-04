@@ -768,9 +768,21 @@ h1 {
 
 /* ── 表单弹窗（新建一条配置）──────────────────────────────────────────── */
 
-.modal-wide { width: 460px; }
+.modal-wide { width: min(520px, calc(100vw - 2 * var(--sp-6))); }
 
-.fm-body { margin: var(--sp-4) 0 var(--sp-5); }
+.fm-body {
+  margin: var(--sp-4) 0 var(--sp-5);
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.modal-wide .modal-acts {
+  flex: 0 0 auto;
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border-subtle);
+}
 
 .fm-row {
   display: grid;
@@ -941,15 +953,21 @@ h1 {
   justify-content: center;
   /* 遮罩压暗但不纯黑：保持窗口内的层次感 */
   background: var(--bg-overlay);
+  padding: var(--sp-6);
+  box-sizing: border-box;
 }
 
 .modal-card {
   width: 360px;
+  max-height: calc(100vh - 2 * var(--sp-6));
+  display: flex;
+  flex-direction: column;
   padding: var(--sp-5);
   background: var(--bg-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-window);
+  box-sizing: border-box;
 }
 
 .modal-card h2 {

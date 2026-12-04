@@ -663,17 +663,21 @@ pub fn prune_hidden_windows(app: &AppHandle) {
             n += 1;
         }
     }
-    // 便签窗口同样属于「关掉轻量模式期间 hide 挂起」的 WebView。它们不在
-    // prunable_labels() 里（label 是动态的 `note-<id>`），单独遍历一次。
+    // 便签窗口同样属于「关掉轻量模式期间 hide 挂起」的 WebView。单窗口
+    // 标签页的 label 是 `notes`，旧版本还可能是动态的 `note-<id>`。
     for (label, w) in app.webview_windows() {
-        if !label.starts_with(crate::notes::window::NOTE_PREFIX) {
+        if label != crate::notes::tabs::NOTES_LABEL
+            && !label.starts_with(crate::notes::window::NOTE_PREFIX)
+        {
             continue;
         }
         if w.is_visible().unwrap_or(true) {
             continue;
         }
         if w.destroy().is_ok() {
-            crate::notes::window::forget(&label);
+            if label.starts_with(crate::notes::window::NOTE_PREFIX) {
+                crate::notes::window::forget(&label);
+            }
             n += 1;
         }
     }

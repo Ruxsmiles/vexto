@@ -6,8 +6,9 @@ import { createNoteController, startGeometryReporter } from "./controller.js";
 
 const invoke = window.__TAURI__.core.invoke;
 const win = window.__TAURI__.window.getCurrentWindow();
-const noteId = String(win.label || "").startsWith("note-") ? win.label.slice(5) : "";
 
+const notes = ref([]);
+const activeId = ref("");
 const title = ref("");
 const body = ref("");
 const pinned = ref(false);
@@ -20,6 +21,8 @@ let controller = null;
 let stopGeometry = null;
 let unlistenClose = null;
 let unlistenCollapsed = null;
+let unlistenActive = null;
+let unlistenChanged = null;
 let leaveTimer = null;
 let closing = false;
 
@@ -34,11 +37,17 @@ const resizeDirs = [
   ["rz-sw", "SouthWest"],
 ];
 
+const activeTab = computed(() => notes.value.find((n) => n.id === activeId.value));
 const statusText = computed(() => {
   if (status.value === "saving") return t("notes.saving");
   if (status.value === "error") return t("notes.saveFailed");
   return t("notes.saved");
 });
+
+function tabLabel(note) {
+  const text = String(note && note.title ? note.title : "").trim();
+  return text || t("main.notesBlank");
+}
 
 function values() {
   return { title: title.value, body: body.value };
@@ -54,9 +63,39 @@ function onStatus(next, err) {
   if (err) errorText.value = String(err && err.message ? err.message : err);
 }
 
+async function loadTabs() {
+  const list = (await invoke("note_list", { query: null })) || [];
+  notes.value = list.slice().sort((a, b) => a.created_ms - b.created_ms);
+}
+
+async function loadActive(id) {
+  if (!id) {
+    activeId.value = "";
+    title.value = "";
+    body.value = "";
+    pinned.value = false;
+    return;
+  }
+  const note = await invoke("note_get", { id });
+  activeId.value = id;
+  title.value = note.title || "";
+  body.value = note.body || "";
+  pinned.value = !!note.pinned;
+}
+
+async function selectTab(id) {
+  if (!id || id === activeId.value) return;
+  await controller?.flush();
+  await invoke("note_set_active", { id });
+  await loadActive(id);
+  await loadTabs();
+}
+
 async function togglePin() {
+  if (!activeId.value) return;
   try {
-    pinned.value = await invoke("note_toggle_pin", { id: noteId });
+    pinned.value = await invoke("note_toggle_pin", { id: activeId.value });
+    await loadTabs();
   } catch (e) {
     errorText.value = String(e && e.message ? e.message : e);
   }
@@ -64,9 +103,14 @@ async function togglePin() {
 
 async function newNote() {
   try {
-    await invoke("note_new");
+    await controller?.flush();
+    const meta = await invoke("note_new");
+    await loadTabs();
+    await loadActive(meta.id);
+    await nextTick();
+    titleEl.value?.focus();
   } catch (e) {
-    window.alert(String(e && e.message ? e.message : e));
+    errorText.value = String(e && e.message ? e.message : e);
   }
 }
 
@@ -79,8 +123,7 @@ async function requestClose() {
     return;
   }
   try {
-    await invoke("note_close", { id: noteId });
-    // 后端 hide 失败时再兜底销毁，避免“点了关闭窗口还在”。
+    await invoke("note_close");
     if (await win.isVisible().catch(() => false)) {
       await win.destroy().catch(() => {});
     }
@@ -114,10 +157,10 @@ async function onHover() {
   }
   if (!collapsed.value) return;
   try {
-    await invoke("note_expand", { id: noteId });
+    await invoke("note_expand");
     collapsed.value = false;
   } catch {
-    // 后端未允许展开时保持标签态，不阻塞用户操作
+    // 后端未允许展开时保持标签态
   }
 }
 
@@ -127,34 +170,56 @@ function onLeave() {
   leaveTimer = setTimeout(() => {
     leaveTimer = null;
     if (!collapsed.value && !document.hasFocus()) {
-      invoke("note_collapse", { id: noteId }).catch(() => {});
+      invoke("note_collapse").catch(() => {});
     }
   }, 180);
 }
 
 function onCollapsedEvent(ev) {
-  const p = ev && ev.payload ? ev.payload : {};
-  if (p.id && p.id !== noteId) return;
-  collapsed.value = !!p.collapsed;
+  collapsed.value = !!ev?.payload;
+}
+
+async function onActiveEvent(ev) {
+  const id = ev && typeof ev.payload === "string" ? ev.payload : "";
+  if (!id || id === activeId.value) return;
+  await controller?.flush();
+  await loadActive(id);
+  await loadTabs();
+}
+
+async function onChanged() {
+  try {
+    await loadTabs();
+    if (!activeId.value && notes.value.length) {
+      await loadActive(notes.value[0].id);
+    }
+  } catch {
+    // 保存事件刷新失败不阻塞编辑
+  }
 }
 
 onMounted(async () => {
   try {
-    const note = await invoke("note_get", { id: noteId });
-    title.value = note.title || "";
-    body.value = note.body || "";
-    pinned.value = !!note.pinned;
+    const state = await invoke("note_window_state");
+    await loadTabs();
+    let id = state && state.active ? state.active : "";
+    if (!id && notes.value.length) id = notes.value[0].id;
+    await loadActive(id);
   } catch (e) {
     errorText.value = String(e && e.message ? e.message : e);
   }
 
   controller = createNoteController({
     invoke,
-    id: noteId,
+    getId: () => activeId.value,
     getValues: values,
     onStatus,
   });
-  stopGeometry = startGeometryReporter({ invoke, id: noteId, win });
+  stopGeometry = startGeometryReporter({
+    invoke,
+    getId: () => activeId.value,
+    win,
+  });
 
   try {
     unlistenClose = await win.onCloseRequested(async (event) => {
@@ -169,8 +234,16 @@ onMounted(async () => {
       "note:collapsed",
       onCollapsedEvent,
     );
+    unlistenActive = await window.__TAURI__.event.listen(
+      "notes:active",
+      onActiveEvent,
+    );
+    unlistenChanged = await window.__TAURI__.event.listen(
+      "notes:changed",
+      onChanged,
+    );
   } catch {
-    // 事件通道不可用时仍可展开 / 收起窗口
+    // 事件通道不可用时仍可编辑当前标签
   }
 
   window.addEventListener("blur", flushOnBlur);
@@ -186,6 +259,8 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", flushOnHidden);
   if (typeof unlistenClose === "function") unlistenClose();
   if (typeof unlistenCollapsed === "function") unlistenCollapsed();
+  if (typeof unlistenActive === "function") unlistenActive();
+  if (typeof unlistenChanged === "function") unlistenChanged();
   if (typeof stopGeometry === "function") stopGeometry();
   if (leaveTimer) clearTimeout(leaveTimer);
 });
@@ -199,6 +274,15 @@ onBeforeUnmount(() => {
     @mouseleave="onLeave"
   >
     <div v-if="collapsed" class="note-tab" :title="$t('main.navNotes')">
+      <button
+        type="button"
+        class="note-tab-close"
+        :title="$t('notes.close')"
+        :aria-label="$t('notes.close')"
+        @click.stop="requestClose"
+      >
+        <Icon name="close" :size="12" />
+      </button>
       <Icon name="note" :size="18" />
       <span class="note-tab-label">{{ $t("main.navNotes") }}</span>
     </div>
@@ -208,15 +292,7 @@ onBeforeUnmount(() => {
         <span class="note-mark" data-tauri-drag-region>
           <Icon name="note" :size="14" />
         </span>
-        <input
-          ref="titleEl"
-          v-model="title"
-          class="note-title"
-          type="text"
-          maxlength="200"
-          :placeholder="$t('notes.titlePlaceholder')"
-          @input="onInput"
-        />
+        <span class="note-drag-fill" data-tauri-drag-region></span>
         <div class="note-actions" @mousedown.stop>
           <button
             type="button"
@@ -230,24 +306,51 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="note-btn"
-            :title="$t('notes.new')"
-            :aria-label="$t('notes.new')"
-            @click="newNote"
-          >
-            <Icon name="plus" :size="14" />
-          </button>
-          <button
-            type="button"
             class="note-btn close"
             :title="$t('notes.close')"
             :aria-label="$t('notes.close')"
-            @click="requestClose"
+            @click.stop="requestClose"
           >
             <Icon name="close" :size="14" />
           </button>
         </div>
       </header>
+
+      <div v-if="notes.length" class="note-tabs">
+        <button
+          v-for="n in notes"
+          :key="n.id"
+          type="button"
+          class="note-tab-btn"
+          :class="{ active: n.id === activeId }"
+          :title="tabLabel(n)"
+          @click="selectTab(n.id)"
+        >
+          <Icon v-if="n.pinned" name="pin" :size="10" />
+          <span class="note-tab-text">{{ tabLabel(n) }}</span>
+        </button>
+        <button
+          class="note-tab-add"
+          type="button"
+          :title="$t('notes.new')"
+          :aria-label="$t('notes.new')"
+          @click="newNote"
+        >
+          <Icon name="plus" :size="12" />
+        </button>
+      </div>
+
+      <div class="note-title-row">
+        <input
+          ref="titleEl"
+          v-model="title"
+          class="note-title"
+          type="text"
+          maxlength="200"
+          :placeholder="$t('notes.titlePlaceholder')"
+          @input="onInput"
+        />
+      </div>
 
       <textarea
         v-model="body"
@@ -271,3 +374,229 @@ onBeforeUnmount(() => {
     </template>
   </div>
 </template>
+
+<style scoped>
+.note-win {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0 var(--sp-3) var(--sp-2);
+  box-sizing: border-box;
+}
+
+.note-win.collapsed {
+  padding: 0;
+}
+
+.note-tab {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.note-tab-close {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.note-tab-close:hover { background: var(--danger, #d9534f); color: #fff; }
+
+.note-tab-label {
+  writing-mode: vertical-rl;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+}
+
+.note-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--h-titlebar);
+  margin: 0 calc(-1 * var(--sp-3));
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.note-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+}
+
+.note-drag-fill {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.note-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.note-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.note-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.note-btn.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.note-btn.close:hover {
+  background: var(--danger, #d9534f);
+  color: #fff;
+}
+
+.note-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  margin: 0 calc(-1 * var(--sp-3));
+  padding: 2px var(--sp-2);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.note-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 150px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.note-tab-btn:hover { background: var(--bg-hover); }
+.note-tab-btn.active {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+
+.note-tab-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.note-tab-add:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+.note-title-row {
+  flex: 0 0 auto;
+  padding: var(--sp-2) var(--sp-1) 0;
+}
+
+.note-title {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  outline: none;
+}
+
+.note-title::placeholder { color: var(--text-disabled); font-weight: 400; }
+.note-title:focus { background: var(--bg-hover); }
+
+.note-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: var(--sp-2);
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  line-height: var(--lh-normal);
+  resize: none;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.note-body::placeholder { color: var(--text-disabled); }
+
+.note-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 20px;
+  padding: 0 var(--sp-2);
+}
+
+.note-status {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-status.error { color: var(--danger, #d9534f); }
+</style>

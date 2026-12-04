@@ -2,7 +2,7 @@
 //
 // 保存必须串行：上一次 `note_save` 返回后才发下一次，否则网络/IPC 乱序会让
 // 旧内容覆盖新内容。`updated_ms` 只由后端生成，这里只保存返回值。
-export function createNoteController({ invoke, id, getValues, onStatus }) {
+export function createNoteController({ invoke, getId, getValues, onStatus }) {
   let timer = null;
   let pending = false;
   let changed = false;
@@ -10,6 +10,8 @@ export function createNoteController({ invoke, id, getValues, onStatus }) {
   let lastUpdated = 0;
 
   async function saveOnce() {
+    const id = getId();
+    if (!id) return true;
     const { title, body } = getValues();
     onStatus("saving");
     try {
@@ -77,12 +79,14 @@ export function createNoteController({ invoke, id, getValues, onStatus }) {
 
 /// 窗口移动 / 缩放后 300 ms 上报一次逻辑坐标。
 /// 前端算的是 CSS 逻辑像素；后端按当前 scaleFactor 再做一次夹取。
-export function startGeometryReporter({ invoke, id, win }) {
+export function startGeometryReporter({ invoke, getId, win }) {
   let timer = null;
   const offs = [];
 
   async function report() {
     try {
+      const id = getId();
+      if (!id) return;
       const scale = (await win.scaleFactor()) || 1;
       const pos = await win.outerPosition();
       const size = await win.innerSize();

@@ -30,10 +30,10 @@ A lightweight Windows tray toolbox that combines select-to-translate, screenshot
 | Browser takeover | With [Vexto Connect](https://github.com/Ruxsmiles/vexto-connect) installed, downloads from Edge / Chrome / Firefox and Chromium-based browsers can be handed to Vexto |
 | LAN transfer | Works with official LocalSend; Huawei Share receive / send (HarmonyOS 6.0.1+); receive / send / history / verification |
 | Clipboard | Records local clipboard text (300 entries / 2 MiB by default) with search, copy and inline translation; password-manager exclusions are respected; stays on this PC |
-| Notes | `Ctrl+Alt+N` opens a sticky note at the right-middle of the screen; multiple notes can stay always-on-top; snap to screen edges while dragging; unfocused notes can collapse into edge tabs and expand on hover; autosave after 400 ms; search, open, delete and clear history in the toolbox |
+| Notes | `Ctrl+Alt+N` opens a single note window with tabs for multiple notes; the window starts at the right-middle of the screen and snaps to edges while dragging; unfocused notes can collapse into edge tabs and expand on hover; autosave after 400 ms; search, open, delete and clear history in the toolbox |
 | Mail | Multi-account IMAP receive / SMTP send, authorization codes encrypted with Windows DPAPI; new-mail notifications with verification-code extraction and clipboard copy; text-only first release, no Outlook / Microsoft 365 |
 | UI language | Simplified Chinese / English / 日本語 / 한국어 / Español; follows the system by default and switches instantly in Settings |
-| Appearance | Light / Dark / Follow system, six accent colors plus a color picker |
+| Appearance | Light / Dark / Follow system, six accent colors plus a color picker; the toolbox sidebar can collapse to icons only |
 
 ## Screenshots
 
@@ -85,7 +85,7 @@ Settings → About → Update can check for new versions and install them direct
 3. Select-to-translate: press `Ctrl+Alt+T`; region capture: press `Ctrl+Alt+A` and drag a region.
 4. Translate, screenshot, download, transfer, clipboard and notes are enabled by default; mail is disabled until you add an account and enable it. Turn any of them off in Settings → General → Tools and its hotkeys and tray entries stop working.
 5. Clipboard: open Toolbox → Clipboard to browse recently copied text, search, copy or translate inline. Cross-device text from input methods such as WeChat is recorded as soon as it reaches the Windows clipboard.
-6. Notes: press `Ctrl+Alt+N`; the title bar can pin, create or close a note, and the body autosaves. History is under Toolbox → Notes.
+6. Notes: press `Ctrl+Alt+N` to open the single note window; use the top tabs to switch notes. The title bar drags the window, while the title and body are edited below. History is under Toolbox → Notes.
 7. Mail: add an account in Settings → Mail (QQ / 163 / 126 / Gmail / iCloud, using an authorization code or app password), enable it, then send and receive under Toolbox → Mail. Verification codes in new-mail notifications are copied automatically.
 
 ## Hotkeys
@@ -128,7 +128,7 @@ Task Manager groups WebView2 child processes under “WebView2 manager”, separ
 - The installer does not configure the firewall automatically.
 - Screenshots treat the virtual screen as one image; multi-monitor setups are captured as a single desktop.
 - Clipboard history records text only; images / rich text are not stored. History is a local JSON file with 300 entries / 2 MiB by default.
-- Each note is a separate WebView, so memory grows with the number of open notes; the default cap is 5 (configurable lower). Notes are not a desktop layer and may be covered by other always-on-top windows.
+- All note tabs share one window; only the current tab is visible, and the whole window is pinned. Notes are not a desktop layer and may be covered by other always-on-top windows.
 - Mail supports authorization codes / app passwords only, not OAuth2; Outlook / Microsoft 365 basic auth is blocked and is not supported in the first release. Codes are encrypted with DPAPI, so a configuration copied to another PC or Windows user must re-enter them. The first release is text-only and has no attachments, drafts, server Sent copy or IMAP/SMTP proxy.
 - Huawei Share (receive / send) requires **HarmonyOS 6.0.1 or later**. The legacy Huawei Share protocol on HarmonyOS 4.2 is not compatible, so it will not detect this PC. For the first receive, choose "Everyone visible" on the phone's Huawei Share panel.
 
