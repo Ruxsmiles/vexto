@@ -93,6 +93,16 @@ pub fn info() -> AboutInfo {
                 title: t!("about.feature.clipboard.title").into_owned(),
                 desc: t!("about.feature.clipboard.desc").into_owned(),
             },
+            AboutFeature {
+                icon: "note",
+                title: t!("about.feature.notes.title").into_owned(),
+                desc: t!("about.feature.notes.desc").into_owned(),
+            },
+            AboutFeature {
+                icon: "mail",
+                title: t!("about.feature.mail.title").into_owned(),
+                desc: t!("about.feature.mail.desc").into_owned(),
+            },
         ],
         links: vec![
             AboutLink {
@@ -132,6 +142,11 @@ pub fn info() -> AboutInfo {
                 name: t!("about.component.huawei").into_owned(),
                 version: "—",
                 license: "MIT / Apache-2.0 / BSD-3-Clause",
+            },
+            AboutComponent {
+                name: t!("about.component.mail").into_owned(),
+                version: "—",
+                license: "MIT / Apache-2.0",
             },
             AboutComponent {
                 name: t!("about.component.paddleocr").into_owned(),
@@ -252,5 +267,33 @@ impl Tool for About {
                 Field::about_legal("about_legal", "许可"),
             ],
         )]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::info;
+
+    #[test]
+    fn about_lists_every_tool_feature() {
+        let info = info();
+        for icon in [
+            "translate",
+            "camera",
+            "download",
+            "transfer",
+            "clipboard",
+            "note",
+            "mail",
+        ] {
+            assert!(
+                info.features.iter().any(|f| f.icon == icon),
+                "关于页缺少 {icon} 功能卡片"
+            );
+        }
+        assert!(
+            info.components.iter().any(|c| c.name.contains("邮件") || c.name.contains("Mail")),
+            "关于页缺少邮件依赖组件"
+        );
     }
 }
