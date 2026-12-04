@@ -3437,6 +3437,8 @@ fn main() {
             notes::commands::note_delete,
             notes::commands::note_clear,
             notes::commands::note_close,
+            notes::commands::note_collapse,
+            notes::commands::note_expand,
             notes::commands::notes_status,
             // 邮件（S0 占位，M1/M2 填充）
             mail::commands::mail_status,

@@ -288,7 +288,7 @@ pub fn set_focusable(app: &AppHandle, on: bool) {
     }
 }
 
-fn cursor() -> (i32, i32) {
+pub(crate) fn cursor() -> (i32, i32) {
     let mut p = POINT { x: 0, y: 0 };
     unsafe {
         let _ = GetCursorPos(&mut p);

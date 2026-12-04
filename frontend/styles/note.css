@@ -22,6 +22,28 @@ body {
   box-sizing: border-box;
 }
 
+.note-win.collapsed {
+  padding: 0;
+}
+
+.note-tab {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.note-tab-label {
+  writing-mode: vertical-rl;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+}
+
 .note-bar {
   flex: 0 0 auto;
   display: flex;

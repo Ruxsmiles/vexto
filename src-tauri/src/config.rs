@@ -355,6 +355,12 @@ pub struct Config {
     /// 新便签默认是否置顶。
     #[serde(default)]
     pub notes_default_pinned: bool,
+    /// 失焦自动收起：`off` / `pinned`（仅置顶，默认）/ `all`。
+    #[serde(default = "d_notes_collapse_mode")]
+    pub notes_collapse_mode: String,
+    /// 拖动靠近屏幕边缘时自动吸附。
+    #[serde(default = "d_true")]
+    pub notes_edge_snap: bool,
 
     // ---- 邮件 ----
     /// 邮件工具默认停用：必须先配置账号。
@@ -592,6 +598,9 @@ fn d_hotkey_notes() -> HotkeyBinding {
 fn d_notes_max_open() -> u32 {
     5
 }
+fn d_notes_collapse_mode() -> String {
+    "pinned".to_string()
+}
 fn d_mail_fetch_limit() -> u32 {
     20
 }
@@ -756,6 +765,8 @@ impl Default for Config {
             notes_restore_on_start: true,
             notes_reuse_empty: true,
             notes_default_pinned: false,
+            notes_collapse_mode: d_notes_collapse_mode(),
+            notes_edge_snap: true,
             enable_mail: false,
             mail_accounts: Vec::new(),
             mail_notify: true,
@@ -1836,6 +1847,8 @@ mod tests {
         assert!(c.notes_restore_on_start);
         assert!(c.notes_reuse_empty);
         assert!(!c.notes_default_pinned);
+        assert_eq!(c.notes_collapse_mode, "pinned");
+        assert!(c.notes_edge_snap);
         assert!(c.mail_notify);
         assert!(c.mail_notify_show_code);
         assert!(c.mail_auto_copy_code);

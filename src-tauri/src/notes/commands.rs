@@ -15,7 +15,8 @@ pub fn note_list(query: Option<String>) -> Vec<Value> {
 }
 
 #[tauri::command]
-pub fn note_get(id: String) -> Result<Value, String> {
+pub fn note_get(id: String, window: tauri::WebviewWindow) -> Result<Value, String> {
+    let id = resolve_id(id, &window);
     let note = store::get(&id)?;
     serde_json::to_value(note).map_err(|e| e.to_string())
 }
@@ -52,7 +53,14 @@ pub fn note_open(id: String, app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn note_save(id: String, title: String, body: String, app: AppHandle) -> Result<Value, String> {
+pub fn note_save(
+    id: String,
+    title: String,
+    body: String,
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Value, String> {
+    let id = resolve_id(id, &window);
     let updated_ms = store::save_note(&id, &title, &body)?;
     notify(&app);
     Ok(json!({ "updated_ms": updated_ms }))
@@ -93,10 +101,25 @@ pub fn note_clear(app: AppHandle) -> Result<u32, String> {
 }
 
 #[tauri::command]
-pub fn note_close(id: String, app: AppHandle) -> Result<(), String> {
+pub fn note_close(
+    id: String,
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    let id = resolve_id(id, &window);
     window::close_note_window(&app, &id, true)?;
     notify(&app);
     Ok(())
+}
+
+#[tauri::command]
+pub fn note_collapse(id: String, app: AppHandle) -> Result<(), String> {
+    window::collapse_note_window(&app, &id)
+}
+
+#[tauri::command]
+pub fn note_expand(id: String, app: AppHandle) -> Result<(), String> {
+    window::expand_note_window(&app, &id)
 }
 
 #[tauri::command]
@@ -111,6 +134,18 @@ pub fn notes_status() -> Value {
 
 fn window_max() -> usize {
     crate::config::load().notes_max_open.clamp(1, 10) as usize
+}
+
+/// 前端 `noteId` 为空时用当前窗口 label 兜底，避免关闭按钮静默失效。
+fn resolve_id(id: String, window: &tauri::WebviewWindow) -> String {
+    if !id.is_empty() {
+        return id;
+    }
+    window
+        .label()
+        .strip_prefix("note-")
+        .unwrap_or("")
+        .to_string()
 }
 
 fn notify(app: &AppHandle) {

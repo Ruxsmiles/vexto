@@ -50,6 +50,10 @@ pub struct Note {
     pub x: i32,
     #[serde(default)]
     pub y: i32,
+    /// 用户是否显式设置过位置。新便签为 false，首次打开按屏幕右侧居中；
+    /// 老配置缺字段时为 true，保留原有坐标。
+    #[serde(default = "default_positioned")]
+    pub positioned: bool,
     #[serde(default = "default_w")]
     pub w: u32,
     #[serde(default = "default_h")]
@@ -65,6 +69,10 @@ fn default_w() -> u32 {
 
 fn default_h() -> u32 {
     DEFAULT_H
+}
+
+fn default_positioned() -> bool {
+    true
 }
 
 impl Note {
@@ -323,6 +331,7 @@ impl NoteStore {
             pinned,
             x: 0,
             y: 0,
+            positioned: false,
             w: DEFAULT_W,
             h: DEFAULT_H,
             window_open: false,
@@ -357,6 +366,7 @@ impl NoteStore {
         note.y = y;
         note.w = w;
         note.h = h;
+        note.positioned = true;
         self.save()
     }
 
@@ -640,6 +650,7 @@ mod tests {
             pinned: false,
             x: 0,
             y: 0,
+            positioned: true,
             w: 320,
             h: 260,
             window_open: false,

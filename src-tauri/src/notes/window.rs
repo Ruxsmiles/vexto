@@ -19,8 +19,31 @@ use super::store::{self, Note};
 pub const NOTE_PREFIX: &str = "note-";
 /// 同一窗口连续 move/resize 的几何写入节流窗口。
 const GEOMETRY_DEBOUNCE_MS: u64 = 300;
+/// 失焦后贴边小标签的逻辑尺寸。
+const TAB_W: u32 = 64;
+const TAB_H: u32 = 96;
+const TAB_GAP: i32 = 8;
+/// 拖动时距离屏幕边缘多少逻辑像素内自动吸附。
+const EDGE_SNAP_PX: f64 = 18.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CollapsedInfo {
+    edge: Edge,
+    tab_y: i32,
+    monitor_x: i32,
+    expanded_pos: PhysicalPosition<i32>,
+    expanded_size: PhysicalSize<u32>,
+}
 
 static OPEN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static COLLAPSED: LazyLock<Mutex<HashMap<String, CollapsedInfo>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static GEOM_PENDING: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static GEOM_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -31,6 +54,31 @@ pub fn label_for(id: &str) -> String {
 
 fn lock_open() -> std::sync::MutexGuard<'static, HashSet<String>> {
     OPEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_collapsed() -> std::sync::MutexGuard<'static, HashMap<String, CollapsedInfo>> {
+    COLLAPSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn is_collapsed_id(id: &str) -> bool {
+    lock_collapsed().contains_key(id)
+}
+
+fn label_collapsed(label: &str) -> bool {
+    id_from_label(label).is_some_and(is_collapsed_id)
+}
+
+fn id_from_label(label: &str) -> Option<&str> {
+    label.strip_prefix(NOTE_PREFIX)
+}
+
+fn should_collapse(note: &Note) -> bool {
+    let mode = crate::config::load().notes_collapse_mode;
+    match mode.as_str() {
+        "off" => false,
+        "all" => true,
+        _ => note.pinned,
+    }
 }
 
 pub fn open_count() -> usize {
@@ -45,6 +93,7 @@ pub fn is_open(id: &str) -> bool {
 pub fn forget(label: &str) -> Option<String> {
     let id = label.strip_prefix(NOTE_PREFIX)?.to_string();
     lock_open().remove(&id);
+    lock_collapsed().remove(&id);
     Some(id)
 }
 
@@ -86,6 +135,7 @@ pub fn open_note_window(app: &AppHandle, id: &str) -> Result<(), String> {
         if !already_open && open_count() >= max_open() {
             return Err(limit_error());
         }
+        let _ = expand_note_window(app, id);
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
@@ -103,7 +153,7 @@ pub fn open_note_window(app: &AppHandle, id: &str) -> Result<(), String> {
     let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("note.html".into()))
         .title(t!("window.note").into_owned())
         .inner_size(note.w as f64, note.h as f64)
-        .min_inner_size(store::MIN_W as f64, store::MIN_H as f64)
+        .min_inner_size(TAB_W as f64, TAB_H as f64)
         .decorations(false)
         .shadow(true)
         .resizable(true)
@@ -124,6 +174,7 @@ pub fn open_note_window(app: &AppHandle, id: &str) -> Result<(), String> {
 /// 前端关闭流程：落 `window_open=false`，按轻量模式 destroy/hide。
 pub fn close_note_window(app: &AppHandle, id: &str, delete_if_blank: bool) -> Result<(), String> {
     lock_open().remove(id);
+    lock_collapsed().remove(id);
     let _ = store::set_window_open(id, false);
     if delete_if_blank && store::get(id).map(|note| note.is_blank()).unwrap_or(false) {
         let _ = store::delete(id);
@@ -134,6 +185,12 @@ pub fn close_note_window(app: &AppHandle, id: &str, delete_if_blank: bool) -> Re
             crate::mem::trim_soon(1200);
         } else {
             let _ = win.hide();
+            // hide 理论上一定成功；万一窗口句柄状态异常，直接 destroy 兜底，
+            // 否则用户会看到“点关闭没反应”。
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.destroy();
+                crate::mem::trim_soon(1200);
+            }
         }
     }
     Ok(())
@@ -142,6 +199,7 @@ pub fn close_note_window(app: &AppHandle, id: &str, delete_if_blank: bool) -> Re
 /// 删除便签时无条件销毁窗口（hide 会留下一个指向已删记录的窗口）。
 pub fn destroy_window(app: &AppHandle, id: &str) {
     lock_open().remove(id);
+    lock_collapsed().remove(id);
     if let Some(win) = app.get_webview_window(&label_for(id)) {
         let _ = win.destroy();
         crate::mem::trim_soon(1200);
@@ -161,6 +219,7 @@ pub fn close_all(app: &AppHandle) {
             let _ = win.destroy();
         }
     }
+    lock_collapsed().clear();
     lock_open().clear();
     crate::mem::trim_soon(1200);
 }
@@ -168,6 +227,155 @@ pub fn close_all(app: &AppHandle) {
 pub fn apply_pin(app: &AppHandle, id: &str, pinned: bool) {
     if let Some(win) = app.get_webview_window(&label_for(id)) {
         let _ = win.set_always_on_top(pinned);
+    }
+    if !pinned && crate::config::load().notes_collapse_mode == "pinned" {
+        let _ = expand_note_window(app, id);
+    }
+}
+
+fn work_area_for(app: &AppHandle, x: i32, y: i32) -> (i32, i32, i32, i32, f64) {
+    let monitor = app
+        .monitor_from_point(x as f64, y as f64)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(m) = monitor {
+        let wa = m.work_area();
+        return (
+            wa.position.x,
+            wa.position.y,
+            wa.size.width as i32,
+            wa.size.height as i32,
+            m.scale_factor(),
+        );
+    }
+    let (x, y, w, h) = crate::ocr::virtual_screen();
+    (x, y, w, h, 1.0)
+}
+
+/// 失焦后把窗口缩成贴边小标签；只对配置允许的便签生效。
+pub fn collapse_note_window(app: &AppHandle, id: &str) -> Result<(), String> {
+    let note = store::get(id)?;
+    if !should_collapse(&note) || is_collapsed_id(id) {
+        return Ok(());
+    }
+    let Some(win) = app.get_webview_window(&label_for(id)) else {
+        return Ok(());
+    };
+    if !win.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+    let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
+        return Ok(());
+    };
+    let center_x = pos.x + size.width as i32 / 2;
+    let center_y = pos.y + size.height as i32 / 2;
+    let (ax, ay, aw, ah, scale) = work_area_for(app, center_x, center_y);
+    let tw = ((TAB_W as f64 * scale).round() as u32).max(1);
+    let th = ((TAB_H as f64 * scale).round() as u32).max(1);
+    let edge = if center_x < ax + aw / 2 {
+        Edge::Left
+    } else {
+        Edge::Right
+    };
+    let mut tab_y = pos.y.clamp(ay, (ay + ah - th as i32).max(ay));
+    {
+        let mut map = lock_collapsed();
+        let step = th as i32 + TAB_GAP;
+        for _ in 0..map.len() {
+            let hit = map.iter().any(|(other, info)| {
+                other.as_str() != id
+                    && info.edge == edge
+                    && info.monitor_x == ax
+                    && (tab_y - info.tab_y).abs() < step
+            });
+            if !hit {
+                break;
+            }
+            tab_y = (tab_y + step).min((ay + ah - th as i32).max(ay));
+        }
+        // 展开时把窗口贴到同一条边，并让标签中心留在展开窗口内；
+        // 否则鼠标停在贴边标签上时展开窗口会从鼠标下方移走，立刻又收起。
+        let expanded_x = if edge == Edge::Right {
+            (ax + aw - size.width as i32).max(ax)
+        } else {
+            ax
+        };
+        let expanded_y = (tab_y + th as i32 / 2 - size.height as i32 / 2)
+            .clamp(ay, (ay + ah - size.height as i32).max(ay));
+        map.insert(
+            id.to_string(),
+            CollapsedInfo {
+                edge,
+                tab_y,
+                monitor_x: ax,
+                expanded_pos: PhysicalPosition::new(expanded_x, expanded_y),
+                expanded_size: size,
+            },
+        );
+    }
+    let tab_x = if edge == Edge::Right {
+        ax + aw - tw as i32
+    } else {
+        ax
+    };
+    let _ = win.set_size(PhysicalSize::new(tw, th));
+    let _ = win.set_position(PhysicalPosition::new(tab_x, tab_y));
+    let _ = win.emit(
+        "note:collapsed",
+        serde_json::json!({ "id": id, "collapsed": true }),
+    );
+    Ok(())
+}
+
+/// 鼠标进入小标签 / 重新打开时恢复展开尺寸。
+pub fn expand_note_window(app: &AppHandle, id: &str) -> Result<(), String> {
+    let info = lock_collapsed().remove(id);
+    let Some(info) = info else {
+        return Ok(());
+    };
+    if let Some(win) = app.get_webview_window(&label_for(id)) {
+        let _ = win.set_size(info.expanded_size);
+        let _ = win.set_position(info.expanded_pos);
+        let _ = win.emit(
+            "note:collapsed",
+            serde_json::json!({ "id": id, "collapsed": false }),
+        );
+    }
+    Ok(())
+}
+
+/// 拖动到工作区边缘 18 逻辑像素内时吸附；小标签和程序化移动不吸附。
+fn snap_to_edge(app: &AppHandle, label: &str) {
+    if label_collapsed(label) || !crate::config::load().notes_edge_snap {
+        return;
+    }
+    let Some(win) = app.get_webview_window(label) else {
+        return;
+    };
+    let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
+        return;
+    };
+    let (ax, ay, aw, ah, scale) = work_area_for(
+        app,
+        pos.x + size.width as i32 / 2,
+        pos.y + size.height as i32 / 2,
+    );
+    let threshold = (EDGE_SNAP_PX * scale).round() as i32;
+    let mut nx = pos.x;
+    let mut ny = pos.y;
+    if pos.x - ax <= threshold {
+        nx = ax;
+    } else if ax + aw - (pos.x + size.width as i32) <= threshold {
+        nx = ax + aw - size.width as i32;
+    }
+    if pos.y - ay <= threshold {
+        ny = ay;
+    } else if ay + ah - (pos.y + size.height as i32) <= threshold {
+        ny = ay + ah - size.height as i32;
+    }
+    if nx != pos.x || ny != pos.y {
+        let _ = win.set_position(PhysicalPosition::new(nx, ny));
     }
 }
 
@@ -245,11 +453,18 @@ fn restore_geometry(app: &AppHandle, note: &Note) -> (i32, i32, u32, u32) {
         .unwrap_or(1.0);
     let guess_x = (note.x as f64 * primary_scale).round() as i32;
     let guess_y = (note.y as f64 * primary_scale).round() as i32;
-    let monitor = app
-        .monitor_from_point(guess_x as f64, guess_y as f64)
-        .ok()
-        .flatten()
-        .or(primary);
+    let monitor = if note.positioned {
+        app.monitor_from_point(guess_x as f64, guess_y as f64)
+            .ok()
+            .flatten()
+            .or(primary)
+    } else {
+        let (cx, cy) = crate::popup::cursor();
+        app.monitor_from_point(cx as f64, cy as f64)
+            .ok()
+            .flatten()
+            .or(primary)
+    };
     let scale = monitor
         .as_ref()
         .map(|m| m.scale_factor())
@@ -276,13 +491,22 @@ fn restore_geometry(app: &AppHandle, note: &Note) -> (i32, i32, u32, u32) {
         })
         .unwrap_or_else(crate::ocr::virtual_screen);
 
-    let visible_h = px + pw as i32 > ax && py + ph as i32 > ay && px < ax + aw && py < ay + ah;
-    if visible_h {
-        px = px.clamp(ax, (ax + aw - pw as i32).max(ax));
-        py = py.clamp(ay, (ay + ah - ph as i32).max(ay));
-    } else {
-        px = ax + ((aw - pw as i32).max(0)) / 2;
+    if !note.positioned {
+        // 新便签：光标所在显示器右侧居中，距边 24 逻辑像素；用户拖动后
+        // `set_geometry` 会把 positioned 置 true，之后不再覆盖。
+        let margin = (24.0 * scale).round() as i32;
+        px = (ax + aw - pw as i32 - margin).max(ax);
         py = ay + ((ah - ph as i32).max(0)) / 2;
+    } else {
+        let visible_h =
+            px + pw as i32 > ax && py + ph as i32 > ay && px < ax + aw && py < ay + ah;
+        if visible_h {
+            px = px.clamp(ax, (ax + aw - pw as i32).max(ax));
+            py = py.clamp(ay, (ay + ah - ph as i32).max(ay));
+        } else {
+            px = ax + ((aw - pw as i32).max(0)) / 2;
+            py = ay + ((ah - ph as i32).max(0)) / 2;
+        }
     }
     (px, py, pw, ph)
 }
@@ -290,8 +514,18 @@ fn restore_geometry(app: &AppHandle, note: &Note) -> (i32, i32, u32, u32) {
 fn install_events(win: &tauri::WebviewWindow, app: AppHandle, id: String) {
     let label = win.label().to_string();
     win.on_window_event(move |event| match event {
-        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+        tauri::WindowEvent::Moved(_) => {
+            snap_to_edge(&app, &label);
             schedule_geometry(&app, &label);
+        }
+        tauri::WindowEvent::Resized(_) => {
+            schedule_geometry(&app, &label);
+        }
+        tauri::WindowEvent::Focused(false) => {
+            let _ = collapse_note_window(&app, &id);
+        }
+        tauri::WindowEvent::Focused(true) => {
+            let _ = expand_note_window(&app, &id);
         }
         tauri::WindowEvent::Destroyed => {
             forget(&label);
@@ -302,6 +536,9 @@ fn install_events(win: &tauri::WebviewWindow, app: AppHandle, id: String) {
 }
 
 fn schedule_geometry(app: &AppHandle, label: &str) {
+    if label_collapsed(label) {
+        return;
+    }
     let seq = GEOM_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     GEOM_PENDING
         .lock()

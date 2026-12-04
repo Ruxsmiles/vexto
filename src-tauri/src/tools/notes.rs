@@ -52,6 +52,17 @@ impl Tool for Notes {
                 Field::switch("notes_reuse_empty", "优先复用空便签")
                     .help("热键打开时若已有空白便签，直接聚焦它而不是新建"),
                 Field::switch("notes_default_pinned", "新便签默认置顶"),
+                Field::select(
+                    "notes_collapse_mode",
+                    "失焦自动收起",
+                    &[
+                        ("off", "不收起"),
+                        ("pinned", "仅置顶便签"),
+                        ("all", "所有便签"),
+                    ],
+                )
+                .help("收成屏幕边缘的小标签，鼠标移入展开；普通便签默认不收起。"),
+                Field::switch("notes_edge_snap", "拖动时靠近屏幕边缘自动吸附"),
             ],
         )]
     }
