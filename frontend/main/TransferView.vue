@@ -1,6 +1,7 @@
 <script setup>
 import { computed, inject } from "vue";
 import Icon from "../components/Icon.vue";
+import NavToggle from "../components/NavToggle.vue";
 import SegmentedControl from "../components/SegmentedControl.vue";
 import Tabs from "../components/Tabs.vue";
 import { useToast } from "../composables/useToast.js";
@@ -125,6 +126,7 @@ function subText(item) {
     <!-- 发送 -->
     <div v-show="sub === 'send'" id="paneSend" class="pane">
       <header class="head">
+        <NavToggle />
         <h1>{{ $t("main.transferTitle") }}</h1>
         <div class="tools">
           <button id="tfRefresh" class="btn" type="button" @click="transfer.refreshPeersAction()">
@@ -234,6 +236,7 @@ function subText(item) {
     <!-- 接收 -->
     <div v-show="sub === 'receive'" id="paneReceive" class="pane">
       <header class="head">
+        <NavToggle />
         <h1>{{ $t("main.receiveTitle") }}</h1>
         <div class="tools">
           <button id="tfRefreshRecv" class="btn" type="button" @click="transfer.refreshPending(); transfer.refreshLocalInfo()">

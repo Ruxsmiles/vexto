@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import Icon from "../components/Icon.vue";
+import NavToggle from "../components/NavToggle.vue";
 import Tabs from "../components/Tabs.vue";
 import DropdownSelect from "../components/DropdownSelect.vue";
 import { useToast } from "../composables/useToast.js";
@@ -217,6 +218,7 @@ onBeforeUnmount(() => {
 
     <template v-if="sub === 'history'">
       <header class="head">
+        <NavToggle />
         <h1>{{ $t("main.navTranslate") }}</h1>
         <div class="tools">
           <span class="tr-total">{{ $t("main.trCount", { n: filtered.length }) }}</span>
@@ -292,6 +294,7 @@ onBeforeUnmount(() => {
 
     <template v-else>
       <header class="head">
+        <NavToggle />
         <h1>{{ $t("main.navTranslate") }}</h1>
       </header>
       <div class="page-body trf-body">

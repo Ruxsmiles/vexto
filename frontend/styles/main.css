@@ -115,30 +115,25 @@
 }
 .side.collapsed .side-foot { display: none; }
 
+/* 侧栏收起/展开：位于内容区标题左侧的小图标按钮。 */
 .nav-toggle {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  width: 100%;
-  margin-top: var(--sp-2);
-  padding: 8px 12px;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   background: none;
   color: var(--text-dim);
-  font-family: inherit;
-  font-size: var(--fs-sm);
-  text-align: left;
   cursor: pointer;
-  user-select: none;
+  transition: background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 .nav-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
-.side.collapsed .nav-toggle {
-  justify-content: center;
-  padding-left: 0;
-  padding-right: 0;
-}
+.head .nav-toggle { margin-right: var(--sp-1); }
 /* 主菜单徽标：进行中的任务数（0 时 JS 隐藏） */
 .nav-badge {
   flex: none;
@@ -470,7 +465,7 @@
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: var(--sp-3);
   padding: var(--sp-5) var(--sp-6) var(--sp-4);
 }
@@ -483,7 +478,7 @@
   color: var(--text-primary);
 }
 
-.tools { display: flex; gap: var(--sp-2); }
+.tools { display: flex; gap: var(--sp-2); margin-left: auto; }
 .tools .btn .ico { color: inherit; }
 
 .error { margin: 0 var(--sp-6) var(--sp-2); }

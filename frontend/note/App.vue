@@ -73,6 +73,12 @@ function tabLabel(note) {
   return text || t("main.notesBlank");
 }
 
+/// 标签上最多显示 4 个字符，其余用省略号；完整标题放在 tooltip。
+function tabLabelShort(note) {
+  const chars = Array.from(tabLabel(note));
+  return chars.length > 4 ? `${chars.slice(0, 4).join("")}…` : chars.join("");
+}
+
 function values() {
   return { title: "", body: body.value };
 }
@@ -374,7 +380,7 @@ onBeforeUnmount(() => {
             :title="tabLabel(n)"
             @click="selectTab(n.id)"
           >
-            <span class="note-tab-text">{{ tabLabel(n) }}</span>
+            <span class="note-tab-text">{{ tabLabelShort(n) }}</span>
           </button>
           <button
             type="button"
@@ -430,6 +436,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 0 var(--sp-3) var(--sp-2);
   box-sizing: border-box;
+  background: var(--bg-panel);
 }
 
 .note-win.collapsed {
@@ -507,26 +514,35 @@ onBeforeUnmount(() => {
 .note-tabs {
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 2px;
-  min-height: 30px;
+  min-height: 34px;
   margin: 0 calc(-1 * var(--sp-3));
-  padding: 2px var(--sp-2);
+  padding: 6px var(--sp-2) 0;
   overflow-x: auto;
+  overflow-y: hidden;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
 }
 
+/* 卡片式标签：活动标签与下方内容同底色，底边盖住分隔线形成连通。 */
 .note-tab-item {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  max-width: 170px;
-  border-radius: var(--r-sm);
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--bg-hover);
+  margin-bottom: -1px;
+  overflow: hidden;
 }
 
 .note-tab-item:hover { background: var(--bg-hover); }
-.note-tab-item.active { background: var(--accent-soft); }
+.note-tab-item.active {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--bg-panel);
+}
 
 .note-tab-main {
   display: inline-flex;
@@ -534,7 +550,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 4px 2px 4px 8px;
+  padding: 7px 4px 6px 10px;
   border: 0;
   background: none;
   color: var(--text-muted);
@@ -586,6 +602,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   width: 24px;
   height: 24px;
+  margin-bottom: 4px;
   border: 0;
   border-radius: var(--r-sm);
   background: none;
@@ -607,6 +624,7 @@ onBeforeUnmount(() => {
   line-height: var(--lh-normal);
   resize: none;
   outline: none;
+  box-shadow: none;
   box-sizing: border-box;
 }
 

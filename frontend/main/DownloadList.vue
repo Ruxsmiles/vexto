@@ -1,6 +1,7 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, reactive } from "vue";
 import Icon from "../components/Icon.vue";
+import NavToggle from "../components/NavToggle.vue";
 import Tabs from "../components/Tabs.vue";
 import GithubView from "./GithubView.vue";
 import { t } from "../i18n/index.js";
@@ -125,6 +126,7 @@ onBeforeUnmount(() => {
     </div>
 
     <header v-show="filter !== 'github'" class="head">
+      <NavToggle />
       <h1 id="title">{{ titles[filter] || titles.all }}</h1>
       <div class="tools">
         <button id="newTask" class="btn btn-primary" type="button" @click="downloads.newTask()">

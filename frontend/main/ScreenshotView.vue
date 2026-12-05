@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import Icon from "../components/Icon.vue";
+import NavToggle from "../components/NavToggle.vue";
 import { useToast } from "../composables/useToast.js";
 import { t } from "../i18n/index.js";
 
@@ -131,6 +132,7 @@ onBeforeUnmount(() => {
 <template>
   <div id="screenshotView" class="main">
     <header class="head">
+      <NavToggle />
       <h1>{{ $t("main.navScreenshot") }}</h1>
       <div class="tools">
         <span class="sg-total">{{ $t("main.shCount", { n: count }) }}</span>

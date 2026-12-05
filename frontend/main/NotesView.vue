@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import Icon from "../components/Icon.vue";
+import NavToggle from "../components/NavToggle.vue";
 import { useToast } from "../composables/useToast.js";
 import { t } from "../i18n/index.js";
 
@@ -156,6 +157,7 @@ onBeforeUnmount(() => {
 <template>
   <div id="notesView" class="main">
     <header class="head">
+      <NavToggle />
       <h1>{{ $t("main.navNotes") }}</h1>
       <div class="tools">
         <span class="notes-total">

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import TitleBar from "../components/TitleBar.vue";
 import Icon from "../components/Icon.vue";
+import NavToggle from "../components/NavToggle.vue";
 import ToastHost from "../components/ToastHost.vue";
 import DownloadList from "./DownloadList.vue";
 import TransferView from "./TransferView.vue";
@@ -69,6 +70,7 @@ const transfer = useTransfer({ toast, setView, setSub });
 
 provide("downloads", downloads);
 provide("transfer", transfer);
+provide("navToggle", { collapsed: navCollapsed, toggle: toggleNav });
 
 const speedText = computed(() =>
   t("main.sideSpeed", {
@@ -199,19 +201,6 @@ onBeforeUnmount(() => {
           </button>
         </nav>
 
-        <button
-          class="nav-toggle"
-          type="button"
-          :title="navCollapsed ? $t('main.navExpand') : $t('main.navCollapse')"
-          :aria-label="navCollapsed ? $t('main.navExpand') : $t('main.navCollapse')"
-          @click="toggleNav"
-        >
-          <Icon :name="navCollapsed ? 'arrow-right' : 'arrow-left'" :size="14" />
-          <span class="nav-label">
-            {{ navCollapsed ? $t("main.navExpand") : $t("main.navCollapse") }}
-          </span>
-        </button>
-
         <div class="side-foot">
           <span id="global" class="num">{{ speedText }}</span>
         </div>
@@ -219,6 +208,7 @@ onBeforeUnmount(() => {
 
       <div v-if="!tools.visible.value.length" id="noTools" class="main">
         <header class="head">
+          <NavToggle />
           <h1>{{ $t("main.noToolsTitle") }}</h1>
         </header>
         <div class="page-body">

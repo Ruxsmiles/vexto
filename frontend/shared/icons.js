@@ -16,6 +16,13 @@ const Icons = (function () {
       '<rect x="4" y="8" width="12" height="12" rx="2"/>' +
       '<path d="M8 4h10a2 2 0 0 1 2 2v10"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    // 侧栏展开 / 收起：面板 + 左侧分隔线 + 箭头（收起时用镜像箭头方向）
+    "panel-open":
+      '<rect x="4" y="4" width="16" height="16" rx="3"/>' +
+      '<path d="M9 4v16"/><path d="m13 9 3 3-3 3"/>',
+    "panel-close":
+      '<rect x="4" y="4" width="16" height="16" rx="3"/>' +
+      '<path d="M9 4v16"/><path d="m16 9-3 3 3 3"/>',
 
     // 通用
     check: '<path d="M5 13l4 4L19 7"/>',
