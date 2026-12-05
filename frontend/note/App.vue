@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../components/Icon.vue";
 import { t } from "../i18n/index.js";
-import { createNoteController, startGeometryReporter } from "./controller.js";
+import { createNoteController } from "./controller.js";
 
 const invoke = window.__TAURI__.core.invoke;
 const win = window.__TAURI__.window.getCurrentWindow();
@@ -18,7 +18,6 @@ const titleEl = ref(null);
 const collapsed = ref(false);
 
 let controller = null;
-let stopGeometry = null;
 let unlistenClose = null;
 let unlistenCollapsed = null;
 let unlistenActive = null;
@@ -117,7 +116,7 @@ async function newNote() {
 async function requestClose() {
   if (closing) return;
   closing = true;
-  const ok = await controller.flush({ force: true });
+  const ok = controller ? await controller.flush({ force: true }) : true;
   if (!ok && !window.confirm(t("notes.saveFailedConfirm"))) {
     closing = false;
     return;
@@ -157,8 +156,9 @@ async function onHover() {
   }
   if (!collapsed.value) return;
   try {
-    await invoke("note_expand");
-    collapsed.value = false;
+    // 后端在收起动画中会排队这次展开；只有它确认已展开才切布局。
+    const expanded = await invoke("note_expand");
+    if (expanded) collapsed.value = false;
   } catch {
     // 后端未允许展开时保持标签态
   }
@@ -179,9 +179,21 @@ function onCollapsedEvent(ev) {
   collapsed.value = !!ev?.payload;
 }
 
+/// 窗口被 hide 后再从工具箱打开时页面不会重新加载：必须在这里把关闭锁解开，
+/// 否则 `closing` 永远停在 true，关闭按钮和 Alt+F4 都会静默失效。
+function revive() {
+  closing = false;
+  errorText.value = "";
+}
+
 async function onActiveEvent(ev) {
+  revive();
   const id = ev && typeof ev.payload === "string" ? ev.payload : "";
-  if (!id || id === activeId.value) return;
+  if (!id) return;
+  if (id === activeId.value) {
+    await loadTabs();
+    return;
+  }
   await controller?.flush();
   await loadActive(id);
   await loadTabs();
@@ -215,11 +227,6 @@ onMounted(async () => {
     getValues: values,
     onStatus,
   });
-  stopGeometry = startGeometryReporter({
-    invoke,
-    getId: () => activeId.value,
-    win,
-  });
 
   try {
     unlistenClose = await win.onCloseRequested(async (event) => {
@@ -247,6 +254,7 @@ onMounted(async () => {
   }
 
   window.addEventListener("blur", flushOnBlur);
+  window.addEventListener("focus", revive);
   document.addEventListener("visibilitychange", flushOnHidden);
 
   await nextTick();
@@ -256,12 +264,12 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("blur", flushOnBlur);
+  window.removeEventListener("focus", revive);
   document.removeEventListener("visibilitychange", flushOnHidden);
   if (typeof unlistenClose === "function") unlistenClose();
   if (typeof unlistenCollapsed === "function") unlistenCollapsed();
   if (typeof unlistenActive === "function") unlistenActive();
   if (typeof unlistenChanged === "function") unlistenChanged();
-  if (typeof stopGeometry === "function") stopGeometry();
   if (leaveTimer) clearTimeout(leaveTimer);
 });
 </script>

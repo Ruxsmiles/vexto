@@ -3,7 +3,7 @@
 //! 所有便签共用一个 `notes` WebView，前端通过标签切换；窗口几何、置顶与
 //! 贴边收起只维护一份。数据仍按 `notes.json` 里的单条便签保存。
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -22,6 +22,14 @@ const EDGE_SNAP_PX: f64 = 18.0;
 static ACTIVE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 static COLLAPSED: LazyLock<Mutex<Option<CollapsedInfo>>> = LazyLock::new(|| Mutex::new(None));
 static ANIMATING: AtomicBool = AtomicBool::new(false);
+/// 动画进行中收到的展开请求。丢弃它会让前端切到展开布局、窗口却停在
+/// 64×96 的标签尺寸，看起来像卡住且关不掉。
+static EXPAND_PENDING: AtomicBool = AtomicBool::new(false);
+/// 动画代次。关闭窗口或开始新动画时自增，旧线程下一步就退出，
+/// 避免两个动画线程同时移动窗口。
+static ANIM_GEN: AtomicU64 = AtomicU64::new(0);
+/// 几何上报代次：每次移动/缩放只让最后一个防抖线程落盘。
+static GEOMETRY_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Edge {
@@ -136,6 +144,8 @@ pub fn close(app: &AppHandle) -> Result<(), String> {
     let _ = store::clear_window_open();
     set_active_id(None);
     *COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    EXPAND_PENDING.store(false, Ordering::SeqCst);
+    ANIM_GEN.fetch_add(1, Ordering::SeqCst);
     ANIMATING.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
         let _ = win.hide();
@@ -151,6 +161,8 @@ pub fn close_all(app: &AppHandle) {
     let _ = store::clear_window_open();
     set_active_id(None);
     *COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    EXPAND_PENDING.store(false, Ordering::SeqCst);
+    ANIM_GEN.fetch_add(1, Ordering::SeqCst);
     ANIMATING.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
         let _ = win.destroy();
@@ -277,6 +289,8 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     if !win.is_visible().unwrap_or(false) {
         return Ok(());
     }
+    // 收起优先于尚未执行的展开请求，否则动画结束会把窗口又撑开。
+    EXPAND_PENDING.store(false, Ordering::SeqCst);
     let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
         return Ok(());
     };
@@ -309,6 +323,7 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     };
     let _ = app.emit("note:collapsed", true);
     animate_to(
+        app,
         win,
         pos,
         size,
@@ -318,35 +333,53 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-pub fn expand(app: &AppHandle) -> Result<(), String> {
+pub fn expand(app: &AppHandle) -> Result<bool, String> {
     if ANIMATING.load(Ordering::SeqCst) {
-        return Ok(());
+        // 收起动画还没跑完：先记下，动画结束后补一次展开。
+        EXPAND_PENDING.store(true, Ordering::SeqCst);
+        return Ok(true);
     }
     let info = COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).take();
     let Some(info) = info else {
-        return Ok(());
+        return Ok(false);
     };
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
         let from_pos = win.outer_position().unwrap_or(info.expanded_pos);
         let from_size = win.inner_size().unwrap_or(info.expanded_size);
         let _ = app.emit("note:collapsed", false);
-        animate_to(win, from_pos, from_size, info.expanded_pos, info.expanded_size);
+        animate_to(
+            app,
+            win,
+            from_pos,
+            from_size,
+            info.expanded_pos,
+            info.expanded_size,
+        );
+        Ok(true)
+    } else {
+        Ok(false)
     }
-    Ok(())
 }
 
 fn animate_to(
+    app: &AppHandle,
     win: tauri::WebviewWindow,
     from_pos: PhysicalPosition<i32>,
     from_size: PhysicalSize<u32>,
     to_pos: PhysicalPosition<i32>,
     to_size: PhysicalSize<u32>,
 ) {
+    let gen = ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     ANIMATING.store(true, Ordering::SeqCst);
+    let app = app.clone();
     std::thread::spawn(move || {
         const STEPS: i32 = 10;
         for i in 1..=STEPS {
             std::thread::sleep(Duration::from_millis(12));
+            if ANIM_GEN.load(Ordering::SeqCst) != gen {
+                // 窗口已关闭或有更新的动画接手，旧线程立即退场。
+                return;
+            }
             let t = i as f64 / STEPS as f64;
             let e = 1.0 - (1.0 - t) * (1.0 - t);
             let x = from_pos.x + ((to_pos.x - from_pos.x) as f64 * e).round() as i32;
@@ -361,6 +394,9 @@ fn animate_to(
             let _ = win.set_size(PhysicalSize::new(w, h));
         }
         ANIMATING.store(false, Ordering::SeqCst);
+        if EXPAND_PENDING.swap(false, Ordering::SeqCst) {
+            let _ = expand(&app);
+        }
     });
 }
 
@@ -410,13 +446,16 @@ fn schedule_geometry(app: &AppHandle, label: &str) {
     {
         return;
     }
-    let Some(id) = active() else {
-        return;
-    };
+    // 拖动时 Moved 事件很密：只让最后一个防抖线程落盘，避免几十个线程
+    // 同时写整份 notes.json 把主线程拖住。
+    let seq = GEOMETRY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     let label = label.to_string();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
+        if GEOMETRY_SEQ.load(Ordering::SeqCst) != seq {
+            return;
+        }
         if ANIMATING.load(Ordering::SeqCst)
             || COLLAPSED
                 .lock()
@@ -425,6 +464,10 @@ fn schedule_geometry(app: &AppHandle, label: &str) {
         {
             return;
         }
+        // 300ms 内可能已经切换了标签，按当前活动便签落盘。
+        let Some(id) = active() else {
+            return;
+        };
         let Some(win) = app.get_webview_window(&label) else {
             return;
         };
