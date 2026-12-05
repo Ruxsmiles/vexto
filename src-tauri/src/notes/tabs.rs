@@ -19,7 +19,7 @@ const TAB_W: u32 = 64;
 const TAB_H: u32 = 96;
 const EDGE_SNAP_PX: f64 = 24.0;
 /// 收起后留在屏幕边缘的线条厚度（逻辑像素）。
-const COLLAPSE_LINE: f64 = 8.0;
+const COLLAPSE_LINE: f64 = 5.0;
 
 static ACTIVE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 static COLLAPSED: LazyLock<Mutex<Option<CollapsedInfo>>> = LazyLock::new(|| Mutex::new(None));
@@ -34,6 +34,8 @@ static ANIM_GEN: AtomicU64 = AtomicU64::new(0);
 static GEOMETRY_SEQ: AtomicU64 = AtomicU64::new(0);
 /// 吸附代次：停手后只执行最后一次吸附检查。
 static SNAP_SEQ: AtomicU64 = AtomicU64::new(0);
+/// 失焦代次：点标题栏时可能瞬时失焦，延迟确认避免闪一下收起/展开。
+static FOCUS_SEQ: AtomicU64 = AtomicU64::new(0);
 /// 本轮是否真的吸附过。不能用「离边缘多近」判断：新便签默认位置就在
 /// 右侧 24 px，按距离会被误判成已吸附，一失焦就收起。
 static DOCKED: AtomicBool = AtomicBool::new(false);
@@ -52,10 +54,17 @@ enum Dock {
     Top,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnimKind {
+    Collapse,
+    Expand,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct CollapsedInfo {
     expanded_pos: PhysicalPosition<i32>,
     expanded_size: PhysicalSize<u32>,
+    edge: Edge,
 }
 
 fn active() -> Option<String> {
@@ -161,6 +170,7 @@ pub fn close(app: &AppHandle) -> Result<(), String> {
     let collapsed_info = COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).take();
     EXPAND_PENDING.store(false, Ordering::SeqCst);
     ANIM_GEN.fetch_add(1, Ordering::SeqCst);
+    FOCUS_SEQ.fetch_add(1, Ordering::SeqCst);
     ANIMATING.store(false, Ordering::SeqCst);
     DOCKED.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
@@ -186,6 +196,7 @@ pub fn close_all(app: &AppHandle) {
     *COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     EXPAND_PENDING.store(false, Ordering::SeqCst);
     ANIM_GEN.fetch_add(1, Ordering::SeqCst);
+    FOCUS_SEQ.fetch_add(1, Ordering::SeqCst);
     ANIMATING.store(false, Ordering::SeqCst);
     DOCKED.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
@@ -312,6 +323,7 @@ fn work_area_for(app: &AppHandle, x: i32, y: i32) -> (i32, i32, i32, i32, f64) {
 }
 
 pub fn collapse(app: &AppHandle) -> Result<(), String> {
+    crate::dlog::dlog("notes: collapse 请求");
     if ANIMATING.load(Ordering::SeqCst)
         || COLLAPSED
             .lock()
@@ -323,6 +335,7 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     if !should_collapse() {
         return Ok(());
     }
+    crate::dlog::dlog("notes: collapse 执行");
     let Some(win) = app.get_webview_window(NOTES_LABEL) else {
         return Ok(());
     };
@@ -334,13 +347,18 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
         return Ok(());
     };
-    let center_x = pos.x + size.width as i32 / 2;
-    let center_y = pos.y + size.height as i32 / 2;
+    let outer = win.outer_size().unwrap_or(size);
+    let center_x = pos.x + outer.width as i32 / 2;
+    let center_y = pos.y + outer.height as i32 / 2;
     let (ax, ay, aw, ah, scale) = work_area_for(app, center_x, center_y);
-    let line = ((COLLAPSE_LINE * scale).round() as i32).max(4);
-    let max_x = (ax + aw - size.width as i32).max(ax);
-    let max_y = (ay + ah - size.height as i32).max(ay);
+    let line = ((COLLAPSE_LINE * scale).round() as i32).max(3);
     let threshold = (EDGE_SNAP_PX * scale).round() as i32;
+    // 外框位置与客户区之间有一圈不可见边框；不扣掉它，右边会几乎看不见，
+    // 左边/上边又会比设定值厚。
+    let (dx, dy) = win
+        .inner_position()
+        .map(|p| (p.x - pos.x, p.y - pos.y))
+        .unwrap_or((0, 0));
     // 顶部优先：左上/右上角同时靠近左右和上边时向上收起。
     let edge = if pos.y - ay <= threshold {
         Edge::Top
@@ -353,68 +371,86 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     *COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(CollapsedInfo {
         expanded_pos: pos,
         expanded_size: size,
+        edge,
     });
     // 不缩放窗口，只把整窗平移出屏幕，留下一条贴边线条指示位置。
-    let (tx, ty) = match edge {
-        Edge::Top => (pos.x.clamp(ax, max_x), ay - size.height as i32 + line),
-        Edge::Left => (ax - size.width as i32 + line, pos.y.clamp(ay, max_y)),
-        Edge::Right => (ax + aw - line, pos.y.clamp(ay, max_y)),
-    };
+    let (tx, ty) = collapse_target(pos, size, (ax, ay, aw, ah), (dx, dy), edge, line);
     // 吸附收起后自动置顶；未吸附的窗口保持普通层级。
     let _ = win.set_always_on_top(true);
-    let _ = app.emit("note:collapsed", true);
+    // 内容等动画完全移出屏幕后再隐藏，避免收起过程中出现整块主色调残影。
     animate_to(
         app,
         win,
-        pos,
-        size,
         PhysicalPosition::new(tx, ty),
         size,
-        false,
+        AnimKind::Collapse,
     );
     Ok(())
 }
 
 pub fn expand(app: &AppHandle) -> Result<bool, String> {
+    crate::dlog::dlog("notes: expand 请求");
     if ANIMATING.load(Ordering::SeqCst) {
         // 收起动画还没跑完：先记下，动画结束后补一次展开。
         EXPAND_PENDING.store(true, Ordering::SeqCst);
         return Ok(true);
     }
-    let info = COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let Some(info) = info else {
+    let Some(mut info) = COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         return Ok(false);
     };
-    if let Some(win) = app.get_webview_window(NOTES_LABEL) {
-        let from_pos = win.outer_position().unwrap_or(info.expanded_pos);
-        let from_size = win.inner_size().unwrap_or(info.expanded_size);
-        let _ = app.emit("note:collapsed", false);
-        animate_to(
-            app,
-            win,
-            from_pos,
-            from_size,
-            info.expanded_pos,
-            info.expanded_size,
-            true,
-        );
-        Ok(true)
-    } else {
-        Ok(false)
+    let Some(win) = app.get_webview_window(NOTES_LABEL) else {
+        return Ok(false);
+    };
+    // 鼠标就在收起窗口内（悬停边线或点边线）时贴边展开，保证光标落在展开后的
+    // 窗口里；否则光标在窗口外，前端会立刻又把它收起，形成来回闪烁。
+    if cursor_inside(&win) {
+        if let (Ok(pos), Ok(inner)) = (win.outer_position(), win.inner_size()) {
+            let outer = win.outer_size().unwrap_or(inner);
+            let (ax, ay, aw, ah, _) = work_area_for(
+                app,
+                pos.x + outer.width as i32 / 2,
+                pos.y + outer.height as i32 / 2,
+            );
+            let max_x = (ax + aw - outer.width as i32).max(ax);
+            let max_y = (ay + ah - outer.height as i32).max(ay);
+            let p = info.expanded_pos;
+            info.expanded_pos = match info.edge {
+                Edge::Left => PhysicalPosition::new(ax, p.y.clamp(ay, max_y)),
+                Edge::Right => PhysicalPosition::new(ax + aw - outer.width as i32, p.y.clamp(ay, max_y)),
+                Edge::Top => PhysicalPosition::new(p.x.clamp(ax, max_x), ay),
+            };
+        }
     }
+    let _ = app.emit("note:collapsed", false);
+    animate_to(
+        app,
+        win,
+        info.expanded_pos,
+        info.expanded_size,
+        AnimKind::Expand,
+    );
+    Ok(true)
+}
+
+fn cursor_inside(win: &tauri::WebviewWindow) -> bool {
+    let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
+        return false;
+    };
+    let (cx, cy) = crate::popup::cursor();
+    cx >= pos.x && cx < pos.x + size.width as i32 && cy >= pos.y && cy < pos.y + size.height as i32
 }
 
 fn animate_to(
     app: &AppHandle,
     win: tauri::WebviewWindow,
-    from_pos: PhysicalPosition<i32>,
-    from_size: PhysicalSize<u32>,
     to_pos: PhysicalPosition<i32>,
     to_size: PhysicalSize<u32>,
-    recheck_topmost: bool,
+    kind: AnimKind,
 ) {
     let gen = ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     ANIMATING.store(true, Ordering::SeqCst);
+    let from_pos = win.outer_position().unwrap_or(to_pos);
+    let from_size = win.inner_size().unwrap_or(to_size);
     let app = app.clone();
     std::thread::spawn(move || {
         const STEPS: i32 = 10;
@@ -438,9 +474,20 @@ fn animate_to(
             let _ = win.set_size(PhysicalSize::new(w, h));
         }
         ANIMATING.store(false, Ordering::SeqCst);
-        if recheck_topmost {
-            if let Some(w) = app.get_webview_window(NOTES_LABEL) {
-                let _ = w.set_always_on_top(docked_at(&app, to_pos, to_size).is_some());
+        match kind {
+            AnimKind::Collapse => {
+                // 窗口已经完全移出屏幕，此时再切到边线背景，不会留下主色调残影。
+                let _ = app.emit("note:collapsed", true);
+                // WebView 在窗口失焦且只剩一条边时不派发 mousemove，
+                // 由后端轮询光标，移入边线即展开。
+                watch_collapsed_hover(app.clone());
+            }
+            AnimKind::Expand => {
+                if let Some(w) = app.get_webview_window(NOTES_LABEL) {
+                    if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
+                        let _ = w.set_always_on_top(docked_at(&app, p, s).is_some());
+                    }
+                }
             }
         }
         if EXPAND_PENDING.swap(false, Ordering::SeqCst) {
@@ -449,8 +496,124 @@ fn animate_to(
     });
 }
 
-fn schedule_snap(app: &AppHandle) {
-    if ANIMATING.load(Ordering::SeqCst)
+/// 收起后轮询光标：只要光标进入窗口（此时窗口只剩边缘一条），就展开。
+/// 收起期间 WebView 可能收不到鼠标事件，不能只靠前端 mouseenter。
+fn watch_collapsed_hover(app: AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            if COLLAPSED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+            {
+                return;
+            }
+            if ANIMATING.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(60));
+                continue;
+            }
+            let Some(win) = app.get_webview_window(NOTES_LABEL) else {
+                return;
+            };
+            if !win.is_visible().unwrap_or(false) {
+                return;
+            }
+            if cursor_inside(&win) {
+                crate::dlog::dlog("notes: 光标进入边线，触发展开");
+                let _ = expand(&app);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    });
+}
+
+/// 移动停手后的落点：先把越界边框夹回工作区，再判断是否落在吸附区域。
+/// 吸附区域只决定「是否吸附」，不会把窗口拉到紧贴边缘。
+fn settle_position(
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    (ax, ay, aw, ah): (i32, i32, i32, i32),
+    threshold: i32,
+    snap_enabled: bool,
+) -> (i32, i32, Option<Dock>) {
+    let max_x = (ax + aw - size.width as i32).max(ax);
+    let max_y = (ay + ah - size.height as i32).max(ay);
+    let mut nx = pos.x;
+    let mut ny = pos.y;
+    let mut dock = None;
+    if nx < ax {
+        nx = ax;
+        dock = Some(Dock::Left);
+    } else if nx > max_x {
+        nx = max_x;
+        dock = Some(Dock::Right);
+    }
+    if ny < ay {
+        ny = ay;
+        if dock.is_none() {
+            dock = Some(Dock::Top);
+        }
+    } else if ny > max_y {
+        // 底部贴任务栏上沿，但底部不算吸附边。
+        ny = max_y;
+    }
+    if snap_enabled && dock.is_none() {
+        if pos.x - ax <= threshold {
+            dock = Some(Dock::Left);
+        } else if ax + aw - (pos.x + size.width as i32) <= threshold {
+            dock = Some(Dock::Right);
+        } else if pos.y - ay <= threshold {
+            dock = Some(Dock::Top);
+        }
+    }
+    (nx, ny, dock)
+}
+
+/// 收起后的窗口外框位置：扣掉外框与客户区的不可见边框，保证每个方向
+/// 露出的客户区宽度都正好是 `line`。
+fn collapse_target(
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    (ax, ay, aw, ah): (i32, i32, i32, i32),
+    (dx, dy): (i32, i32),
+    edge: Edge,
+    line: i32,
+) -> (i32, i32) {
+    let max_x = (ax + aw - size.width as i32).max(ax);
+    let max_y = (ay + ah - size.height as i32).max(ay);
+    match edge {
+        Edge::Top => (
+            pos.x.clamp(ax, max_x),
+            ay - size.height as i32 + line - dy,
+        ),
+        Edge::Left => (
+            ax - size.width as i32 + line - dx,
+            pos.y.clamp(ay, max_y),
+        ),
+        Edge::Right => (ax + aw - line - dx, pos.y.clamp(ay, max_y)),
+    }
+}
+
+/// 点标题栏开始拖动时焦点可能瞬断；延迟确认，焦点回来就取消收起。
+fn schedule_collapse(app: &AppHandle) {
+    let seq = FOCUS_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(220));
+        if FOCUS_SEQ.load(Ordering::SeqCst) != seq {
+            return;
+        }
+        if let Some(win) = app.get_webview_window(NOTES_LABEL) {
+            if win.is_focused().unwrap_or(false) {
+                return;
+            }
+        }
+        let _ = collapse(&app);
+    });
+}
+
+fn schedule_snap(app: &AppHandle) {    if ANIMATING.load(Ordering::SeqCst)
         || COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     {
         return;
@@ -475,7 +638,7 @@ fn schedule_snap(app: &AppHandle) {
         let Some(win) = app.get_webview_window(NOTES_LABEL) else {
             return;
         };
-        let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
+        let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
             return;
         };
         let (ax, ay, aw, ah, scale) = work_area_for(
@@ -484,41 +647,8 @@ fn schedule_snap(app: &AppHandle) {
             pos.y + size.height as i32 / 2,
         );
         let threshold = (EDGE_SNAP_PX * scale).round() as i32;
-        let max_x = (ax + aw - size.width as i32).max(ax);
-        let max_y = (ay + ah - size.height as i32).max(ay);
-        let mut nx = pos.x;
-        let mut ny = pos.y;
-        let mut dock = None;
-        // 先处理拖出屏幕：停手后把越界的边框贴回工作区。底部贴任务栏，
-        // 但底部不算吸附边，不因此置顶或收起。
-        if nx < ax {
-            nx = ax;
-            dock = Some(Dock::Left);
-        } else if nx > max_x {
-            nx = max_x;
-            dock = Some(Dock::Right);
-        }
-        if ny < ay {
-            ny = ay;
-            if dock.is_none() {
-                dock = Some(Dock::Top);
-            }
-        } else if ny > max_y {
-            ny = max_y;
-        }
-        // 未出界时再做 24px 吸附；左右优先于上。
-        if snap_enabled && dock.is_none() {
-            if pos.x - ax <= threshold {
-                nx = ax;
-                dock = Some(Dock::Left);
-            } else if ax + aw - (pos.x + size.width as i32) <= threshold {
-                nx = ax + aw - size.width as i32;
-                dock = Some(Dock::Right);
-            } else if pos.y - ay <= threshold {
-                ny = ay;
-                dock = Some(Dock::Top);
-            }
-        }
+        let (nx, ny, dock) =
+            settle_position(pos, size, (ax, ay, aw, ah), threshold, snap_enabled);
         if nx != pos.x || ny != pos.y {
             let _ = win.set_position(PhysicalPosition::new(nx, ny));
         }
@@ -593,9 +723,10 @@ fn install_events(win: &tauri::WebviewWindow, app: AppHandle) {
             schedule_geometry(&app, &label);
         }
         tauri::WindowEvent::Focused(false) => {
-            let _ = collapse(&app);
+            schedule_collapse(&app);
         }
         tauri::WindowEvent::Focused(true) => {
+            FOCUS_SEQ.fetch_add(1, Ordering::SeqCst);
             let _ = expand(&app);
         }
         tauri::WindowEvent::Destroyed => {
@@ -670,4 +801,58 @@ fn restore_geometry(app: &AppHandle, note: &Note) -> (i32, i32, u32, u32) {
         py = ay + ((ah - ph as i32).max(0)) / 2;
     }
     (px, py, pw, ph)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AREA: (i32, i32, i32, i32) = (0, 0, 1920, 1040);
+
+    #[test]
+    fn collapse_leaves_same_client_width_on_every_edge() {
+        let size = PhysicalSize::new(400, 300);
+        let pos = PhysicalPosition::new(15, 300);
+        let offset = (8, 8);
+        let line = 5;
+
+        let (lx, _) = collapse_target(pos, size, AREA, offset, Edge::Left, line);
+        assert_eq!(lx + offset.0 + size.width as i32, line);
+
+        let (rx, _) = collapse_target(pos, size, AREA, offset, Edge::Right, line);
+        assert_eq!(rx + offset.0, AREA.2 - line);
+
+        let (_, ty) = collapse_target(pos, size, AREA, offset, Edge::Top, line);
+        assert_eq!(ty + offset.1 + size.height as i32, line);
+    }
+
+    #[test]
+    fn settle_keeps_snap_zone_window_in_place() {
+        let size = PhysicalSize::new(400, 300);
+        // 距左边缘 15 px，落在 24 px 吸附区：只算吸附，不拉过去。
+        let (x, y, dock) =
+            settle_position(PhysicalPosition::new(15, 300), size, AREA, 24, true);
+        assert_eq!((x, y), (15, 300));
+        assert_eq!(dock, Some(Dock::Left));
+
+        // 拖出屏幕：贴回工作区。
+        let (x, _, dock) =
+            settle_position(PhysicalPosition::new(-200, 300), size, AREA, 24, true);
+        assert_eq!((x, dock), (0, Some(Dock::Left)));
+
+        // 向下拖出：底边贴任务栏上沿，但不算吸附边。
+        let (_, y, dock) =
+            settle_position(PhysicalPosition::new(600, 1000), size, AREA, 24, true);
+        assert_eq!(y, AREA.3 - size.height as i32);
+        assert_eq!(dock, None);
+    }
+
+    #[test]
+    fn snap_off_keeps_zone_but_does_not_dock() {
+        let size = PhysicalSize::new(400, 300);
+        let (x, _, dock) =
+            settle_position(PhysicalPosition::new(15, 300), size, AREA, 24, false);
+        assert_eq!(x, 15);
+        assert_eq!(dock, None);
+    }
 }

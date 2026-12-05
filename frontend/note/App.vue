@@ -23,6 +23,8 @@ let unlistenActive = null;
 let unlistenChanged = null;
 let leaveTimer = null;
 let closing = false;
+/// 展开后的短暂宽限期：从边线展开时光标可能还在窗口外，不能马上又收起。
+let expandGraceUntil = 0;
 
 const resizeDirs = [
   ["rz-n", "North"],
@@ -212,6 +214,7 @@ async function onHover() {
 
 function onLeave() {
   if (collapsed.value || document.hasFocus()) return;
+  if (Date.now() < expandGraceUntil) return;
   if (leaveTimer) clearTimeout(leaveTimer);
   leaveTimer = setTimeout(() => {
     leaveTimer = null;
@@ -223,6 +226,13 @@ function onLeave() {
 
 function onCollapsedEvent(ev) {
   collapsed.value = !!ev?.payload;
+  if (!collapsed.value) {
+    if (leaveTimer) {
+      clearTimeout(leaveTimer);
+      leaveTimer = null;
+    }
+    expandGraceUntil = Date.now() + 500;
+  }
 }
 
 /// 窗口被 hide 后再从工具箱打开时页面不会重新加载：必须在这里把关闭锁解开，
@@ -327,6 +337,7 @@ onBeforeUnmount(() => {
     class="note-win"
     :class="{ collapsed }"
     @mouseenter="onHover"
+    @mousemove="onHover"
     @mouseleave="onLeave"
   >
     <div v-if="collapsed" class="note-collapsed"></div>
