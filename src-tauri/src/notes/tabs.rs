@@ -18,6 +18,8 @@ pub const NOTES_LABEL: &str = "notes";
 const TAB_W: u32 = 64;
 const TAB_H: u32 = 96;
 const EDGE_SNAP_PX: f64 = 24.0;
+/// 收起后留在屏幕边缘的线条厚度（逻辑像素）。
+const COLLAPSE_LINE: f64 = 8.0;
 
 static ACTIVE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 static COLLAPSED: LazyLock<Mutex<Option<CollapsedInfo>>> = LazyLock::new(|| Mutex::new(None));
@@ -40,6 +42,7 @@ static DOCKED: AtomicBool = AtomicBool::new(false);
 enum Edge {
     Left,
     Right,
+    Top,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +114,7 @@ pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         .decorations(false)
         .shadow(true)
         .resizable(true)
+        .maximizable(false)
         .always_on_top(false)
         .visible(false)
         .additional_browser_args(crate::popup::WEBVIEW_ARGS)
@@ -333,26 +337,29 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     let center_x = pos.x + size.width as i32 / 2;
     let center_y = pos.y + size.height as i32 / 2;
     let (ax, ay, aw, ah, scale) = work_area_for(app, center_x, center_y);
-    let tw = ((TAB_W as f64 * scale).round() as u32).max(1);
-    let th = ((TAB_H as f64 * scale).round() as u32).max(1);
-    let edge = if center_x < ax + aw / 2 {
+    let line = ((COLLAPSE_LINE * scale).round() as i32).max(4);
+    let max_x = (ax + aw - size.width as i32).max(ax);
+    let max_y = (ay + ah - size.height as i32).max(ay);
+    let threshold = (EDGE_SNAP_PX * scale).round() as i32;
+    // 顶部优先：左上/右上角同时靠近左右和上边时向上收起。
+    let edge = if pos.y - ay <= threshold {
+        Edge::Top
+    } else if center_x < ax + aw / 2 {
         Edge::Left
     } else {
         Edge::Right
     };
-    // 记住收起前的真实几何，展开时原样恢复；从标签位置反推会让窗口
-    // 每次收起/展开都漂移几个像素。
+    // 记住收起前的真实几何，展开时原样恢复。
     *COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(CollapsedInfo {
         expanded_pos: pos,
         expanded_size: size,
     });
-    let tab_x = if edge == Edge::Right {
-        ax + aw - tw as i32
-    } else {
-        ax
+    // 不缩放窗口，只把整窗平移出屏幕，留下一条贴边线条指示位置。
+    let (tx, ty) = match edge {
+        Edge::Top => (pos.x.clamp(ax, max_x), ay - size.height as i32 + line),
+        Edge::Left => (ax - size.width as i32 + line, pos.y.clamp(ay, max_y)),
+        Edge::Right => (ax + aw - line, pos.y.clamp(ay, max_y)),
     };
-    let tab_y = (pos.y + (size.height as i32 - th as i32) / 2)
-        .clamp(ay, (ay + ah - th as i32).max(ay));
     // 吸附收起后自动置顶；未吸附的窗口保持普通层级。
     let _ = win.set_always_on_top(true);
     let _ = app.emit("note:collapsed", true);
@@ -361,8 +368,8 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
         win,
         pos,
         size,
-        PhysicalPosition::new(tab_x, tab_y),
-        PhysicalSize::new(tw, th),
+        PhysicalPosition::new(tx, ty),
+        size,
         false,
     );
     Ok(())
@@ -445,10 +452,10 @@ fn animate_to(
 fn schedule_snap(app: &AppHandle) {
     if ANIMATING.load(Ordering::SeqCst)
         || COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-        || !crate::config::load().notes_edge_snap
     {
         return;
     }
+    let snap_enabled = crate::config::load().notes_edge_snap;
     let seq = SNAP_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     std::thread::spawn(move || {
@@ -471,25 +478,46 @@ fn schedule_snap(app: &AppHandle) {
         let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
             return;
         };
-        let (ax, ay, aw, _ah, scale) = work_area_for(
+        let (ax, ay, aw, ah, scale) = work_area_for(
             &app,
             pos.x + size.width as i32 / 2,
             pos.y + size.height as i32 / 2,
         );
         let threshold = (EDGE_SNAP_PX * scale).round() as i32;
+        let max_x = (ax + aw - size.width as i32).max(ax);
+        let max_y = (ay + ah - size.height as i32).max(ay);
         let mut nx = pos.x;
         let mut ny = pos.y;
         let mut dock = None;
-        // 左右优先于上：窗口同时在左上/右上角时只贴左右边。
-        if pos.x - ax <= threshold {
+        // 先处理拖出屏幕：停手后把越界的边框贴回工作区。底部贴任务栏，
+        // 但底部不算吸附边，不因此置顶或收起。
+        if nx < ax {
             nx = ax;
             dock = Some(Dock::Left);
-        } else if ax + aw - (pos.x + size.width as i32) <= threshold {
-            nx = ax + aw - size.width as i32;
+        } else if nx > max_x {
+            nx = max_x;
             dock = Some(Dock::Right);
-        } else if pos.y - ay <= threshold {
+        }
+        if ny < ay {
             ny = ay;
-            dock = Some(Dock::Top);
+            if dock.is_none() {
+                dock = Some(Dock::Top);
+            }
+        } else if ny > max_y {
+            ny = max_y;
+        }
+        // 未出界时再做 24px 吸附；左右优先于上。
+        if snap_enabled && dock.is_none() {
+            if pos.x - ax <= threshold {
+                nx = ax;
+                dock = Some(Dock::Left);
+            } else if ax + aw - (pos.x + size.width as i32) <= threshold {
+                nx = ax + aw - size.width as i32;
+                dock = Some(Dock::Right);
+            } else if pos.y - ay <= threshold {
+                ny = ay;
+                dock = Some(Dock::Top);
+            }
         }
         if nx != pos.x || ny != pos.y {
             let _ = win.set_position(PhysicalPosition::new(nx, ny));

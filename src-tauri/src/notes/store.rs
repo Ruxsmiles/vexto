@@ -180,6 +180,22 @@ fn gen_id(taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
+/// 从正文推导标签标题：取第一句话（遇到换行或句末标点截断），最多 60 字。
+fn derive_title(body: &str) -> String {
+    const STOPS: [char; 8] = ['\n', '\r', '。', '！', '？', '!', '?', ';'];
+    let mut out = String::new();
+    for c in body.trim().chars() {
+        if STOPS.contains(&c) {
+            break;
+        }
+        out.push(c);
+        if out.chars().count() >= 60 {
+            break;
+        }
+    }
+    truncate_title(out.trim())
+}
+
 fn truncate_title(title: &str) -> String {
     if title.chars().count() <= MAX_TITLE_CHARS {
         return title.to_string();
@@ -348,7 +364,11 @@ impl NoteStore {
                 "便签正文超过 64 KiB，未能保存",
             ));
         }
-        let title = truncate_title(title);
+        let title = if title.trim().is_empty() {
+            derive_title(body)
+        } else {
+            truncate_title(title)
+        };
         let previous = self.find(id).map(|n| n.updated_ms).ok_or_else(not_found)?;
         let ms = next_ms(previous);
         let note = self.find_mut(id).ok_or_else(not_found)?;
@@ -488,13 +508,17 @@ fn prune_trash(dir: &Path, keep: usize) {
 }
 
 /// 原子写：`.tmp` + rename；写前把上一版复制成 `.bak`。
+///
+/// 空白便签只存在于内存：用户还没输入任何内容时不要落盘，避免每次打开
+/// 热键都往 `notes.json` 里堆空记录。
 fn save_to(path: &Path, notes: &[Note]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| save_error(&e))?;
     }
+    let kept: Vec<Note> = notes.iter().filter(|n| !n.is_blank()).cloned().collect();
     let text = serde_json::to_string_pretty(&NotesFile {
         version: default_version(),
-        notes: notes.to_vec(),
+        notes: kept,
     })
     .map_err(|e| save_error(&e))?;
     if text.len() as u64 > MAX_FILE_BYTES {
@@ -840,5 +864,34 @@ mod tests {
         assert!(store.find_blank().is_some());
         store.save_note(&id, "x", "").unwrap();
         assert!(store.find_blank().is_none());
+    }
+
+    #[test]
+    fn title_is_derived_from_first_sentence_of_body() {
+        let dir = TempDir::new("derive");
+        let mut store = NoteStore::load_from(&dir.path());
+        let id = store.new_note().unwrap().id;
+        store
+            .save_note(&id, "", "买牛奶。顺便买鸡蛋\n还有面包")
+            .unwrap();
+        assert_eq!(store.get(&id).unwrap().title, "买牛奶");
+        store.save_note(&id, "", "first line\nsecond").unwrap();
+        assert_eq!(store.get(&id).unwrap().title, "first line");
+        store.save_note(&id, "", "   ").unwrap();
+        assert_eq!(store.get(&id).unwrap().title, "");
+    }
+
+    #[test]
+    fn blank_notes_live_in_memory_but_are_not_persisted() {
+        let dir = TempDir::new("blank-save");
+        let mut store = NoteStore::load_from(&dir.path());
+        let id = store.new_note().unwrap().id;
+        // 新建即写盘，但空白便签被过滤掉。
+        let reloaded = NoteStore::load_from(&dir.path());
+        assert!(reloaded.notes.is_empty());
+        store.save_note(&id, "", "有内容了").unwrap();
+        let reloaded = NoteStore::load_from(&dir.path());
+        assert_eq!(reloaded.notes.len(), 1);
+        assert_eq!(reloaded.notes[0].title, "有内容了");
     }
 }

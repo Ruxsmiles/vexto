@@ -10,11 +10,10 @@ const win = window.__TAURI__.window.getCurrentWindow();
 const notes = ref([]);
 const activeId = ref("");
 const openedIds = ref([]);
-const title = ref("");
 const body = ref("");
 const status = ref("saved");
 const errorText = ref("");
-const titleEl = ref(null);
+const bodyEl = ref(null);
 const collapsed = ref(false);
 
 let controller = null;
@@ -51,13 +50,29 @@ function addOpen(id) {
   if (id && !openedIds.value.includes(id)) openedIds.value.push(id);
 }
 
+/// 标签标题取正文第一句话，和后端落盘时的推导保持一致。
+function deriveTitle(text) {
+  const stops = new Set(["\n", "\r", "。", "！", "？", "!", "?", ";"]);
+  let out = "";
+  for (const ch of String(text || "").trim()) {
+    if (stops.has(ch)) break;
+    out += ch;
+    if ([...out].length >= 60) break;
+  }
+  return out.trim();
+}
+
 function tabLabel(note) {
+  if (note.id === activeId.value) {
+    const live = deriveTitle(body.value);
+    if (live) return live;
+  }
   const text = String(note && note.title ? note.title : "").trim();
   return text || t("main.notesBlank");
 }
 
 function values() {
-  return { title: title.value, body: body.value };
+  return { title: "", body: body.value };
 }
 
 function onInput() {
@@ -82,13 +97,11 @@ async function loadTabs() {
 async function loadActive(id) {
   if (!id) {
     activeId.value = "";
-    title.value = "";
     body.value = "";
     return;
   }
   const note = await invoke("note_get", { id });
   activeId.value = id;
-  title.value = note.title || "";
   body.value = note.body || "";
 }
 
@@ -132,7 +145,7 @@ async function newNote() {
     await loadTabs();
     await loadActive(meta.id);
     await nextTick();
-    titleEl.value?.focus();
+    bodyEl.value?.focus();
   } catch (e) {
     errorText.value = String(e && e.message ? e.message : e);
   }
@@ -164,6 +177,14 @@ async function requestClose() {
 
 function startResize(dir) {
   win.startResizeDragging(dir).catch(() => {});
+}
+
+/// 拖动区默认把双击解释成最大化；便签最大化会跑到屏幕左上角。
+function onBarMouseDown(e) {
+  if (e.detail > 1) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
 }
 
 function flushOnBlur() {
@@ -286,7 +307,7 @@ onMounted(async () => {
 
   await nextTick();
   await invoke("window_ready").catch(() => {});
-  titleEl.value?.focus();
+  bodyEl.value?.focus();
 });
 
 onBeforeUnmount(() => {
@@ -308,22 +329,10 @@ onBeforeUnmount(() => {
     @mouseenter="onHover"
     @mouseleave="onLeave"
   >
-    <div v-if="collapsed" class="note-tab" :title="$t('main.navNotes')">
-      <button
-        type="button"
-        class="note-tab-close"
-        :title="$t('notes.close')"
-        :aria-label="$t('notes.close')"
-        @click.stop="requestClose"
-      >
-        <Icon name="close" :size="12" />
-      </button>
-      <Icon name="note" :size="18" />
-      <span class="note-tab-label">{{ $t("main.navNotes") }}</span>
-    </div>
+    <div v-if="collapsed" class="note-collapsed"></div>
 
     <template v-else>
-      <header class="note-bar" data-tauri-drag-region>
+      <header class="note-bar" data-tauri-drag-region @mousedown="onBarMouseDown">
         <span class="note-mark" data-tauri-drag-region>
           <Icon name="note" :size="14" />
         </span>
@@ -377,19 +386,8 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="note-title-row">
-        <input
-          ref="titleEl"
-          v-model="title"
-          class="note-title"
-          type="text"
-          maxlength="200"
-          :placeholder="$t('notes.titlePlaceholder')"
-          @input="onInput"
-        />
-      </div>
-
       <textarea
+        ref="bodyEl"
         v-model="body"
         class="note-body"
         :placeholder="$t('notes.bodyPlaceholder')"
@@ -425,43 +423,14 @@ onBeforeUnmount(() => {
 
 .note-win.collapsed {
   padding: 0;
+  background: var(--accent);
 }
 
-.note-tab {
-  position: relative;
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--text-muted);
-  cursor: default;
-}
-
-.note-tab-close {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.note-tab-close:hover { background: var(--danger, #d9534f); color: #fff; }
-
-.note-tab-label {
-  writing-mode: vertical-rl;
-  font-size: var(--fs-xs);
-  letter-spacing: 0.12em;
-  color: var(--text-dim);
+/* 收起时整窗平移到屏幕外，只在屏幕边缘留一条 8px 的边线。 */
+.note-collapsed {
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
 }
 
 .note-bar {
@@ -613,29 +582,6 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .note-tab-add:hover { background: var(--bg-hover); color: var(--text-primary); }
-
-.note-title-row {
-  flex: 0 0 auto;
-  padding: var(--sp-2) var(--sp-1) 0;
-}
-
-.note-title {
-  width: 100%;
-  box-sizing: border-box;
-  height: 28px;
-  padding: 0 var(--sp-2);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  outline: none;
-}
-
-.note-title::placeholder { color: var(--text-disabled); font-weight: 400; }
-.note-title:focus { background: var(--bg-hover); }
 
 .note-body {
   flex: 1 1 auto;
