@@ -352,11 +352,11 @@ pub struct Config {
     /// 热键优先复用一张空便签，避免堆空记录。
     #[serde(default = "d_true")]
     pub notes_reuse_empty: bool,
-    /// 新便签默认是否置顶。
-    #[serde(default)]
-    pub notes_default_pinned: bool,
-    /// 失焦自动收起：`off` / `pinned`（仅置顶，默认）/ `all`。
-    #[serde(default = "d_notes_collapse_mode")]
+    /// 失焦自动收起：`off` / `snapped`（仅吸附边缘，默认）/ `all`。
+    #[serde(
+        default = "d_notes_collapse_mode",
+        deserialize_with = "de_notes_collapse_mode"
+    )]
     pub notes_collapse_mode: String,
     /// 拖动靠近屏幕边缘时自动吸附。
     #[serde(default = "d_true")]
@@ -599,7 +599,19 @@ fn d_notes_max_open() -> u32 {
     5
 }
 fn d_notes_collapse_mode() -> String {
-    "pinned".to_string()
+    "snapped".to_string()
+}
+
+/// 旧配置把「仅置顶便签」写作 `pinned`；置顶开关移除后按吸附边缘处理。
+fn de_notes_collapse_mode<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        "pinned" => "snapped".to_string(),
+        _ => value,
+    })
 }
 fn d_mail_fetch_limit() -> u32 {
     20
@@ -764,7 +776,6 @@ impl Default for Config {
             notes_max_open: d_notes_max_open(),
             notes_restore_on_start: true,
             notes_reuse_empty: true,
-            notes_default_pinned: false,
             notes_collapse_mode: d_notes_collapse_mode(),
             notes_edge_snap: true,
             enable_mail: false,
@@ -1846,8 +1857,7 @@ mod tests {
         assert_eq!(c.notes_max_open, 5);
         assert!(c.notes_restore_on_start);
         assert!(c.notes_reuse_empty);
-        assert!(!c.notes_default_pinned);
-        assert_eq!(c.notes_collapse_mode, "pinned");
+        assert_eq!(c.notes_collapse_mode, "snapped");
         assert!(c.notes_edge_snap);
         assert!(c.mail_notify);
         assert!(c.mail_notify_show_code);
@@ -1938,5 +1948,14 @@ mod tests {
             serde_json::from_str(r#"{"enable_huawei_share":true,"huawei_port":38790}"#).unwrap();
         assert!(c2.enable_huawei_share);
         assert_eq!(c2.huawei_port, 38790);
+    }
+
+    /// 置顶开关移除后，旧配置里的 pinned 收起模式要平滑落到 snapped。
+    #[test]
+    fn legacy_pinned_collapse_mode_maps_to_snapped() {
+        let c: Config = serde_json::from_str(r#"{"notes_collapse_mode":"pinned"}"#).unwrap();
+        assert_eq!(c.notes_collapse_mode, "snapped");
+        let c2: Config = serde_json::from_str(r#"{"notes_collapse_mode":"all"}"#).unwrap();
+        assert_eq!(c2.notes_collapse_mode, "all");
     }
 }

@@ -493,7 +493,6 @@
     "notesEmpty": "メモはまだありません。「新規メモ」から作成できます",
     "notesNoMatch": "一致するメモがありません",
     "notesBlank": "空のメモ",
-    "notesPinned": "固定中",
     "notesClear": "クリア",
     "notesConfirmClear": "消去の確認",
     "notesCleared": "{n} 件のメモを削除しました（バックアップ済み）",
@@ -647,9 +646,8 @@
     "saved": "保存済み",
     "saveFailed": "保存に失敗しました",
     "saveFailedConfirm": "保存に失敗しました。閉じますか？",
-    "pin": "最前面に固定",
-    "unpin": "固定を解除",
     "new": "新規メモ",
-    "close": "閉じる"
+    "close": "閉じる",
+    "closeTab": "タブを閉じる"
   }
 }

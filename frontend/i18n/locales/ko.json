@@ -493,7 +493,6 @@
     "notesEmpty": "메모가 없습니다. '새 메모'를 눌러 시작하세요",
     "notesNoMatch": "일치하는 메모가 없습니다",
     "notesBlank": "빈 메모",
-    "notesPinned": "고정됨",
     "notesClear": "비우기",
     "notesConfirmClear": "비우기 확인",
     "notesCleared": "{n}개의 메모를 비웠습니다(백업됨)",
@@ -647,9 +646,8 @@
     "saved": "저장됨",
     "saveFailed": "저장 실패",
     "saveFailedConfirm": "저장하지 못했습니다. 그래도 닫을까요?",
-    "pin": "항상 위에 고정",
-    "unpin": "고정 해제",
     "new": "새 메모",
-    "close": "닫기"
+    "close": "닫기",
+    "closeTab": "탭 닫기"
   }
 }

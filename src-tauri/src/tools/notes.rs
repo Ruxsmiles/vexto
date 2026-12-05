@@ -46,21 +46,21 @@ impl Tool for Notes {
             "general",
             "通用",
             vec![
-                Field::switch("notes_restore_on_start", "启动时恢复上次打开的便签"),
+                Field::switch("notes_restore_on_start", "启动时恢复上次打开的便签")
+                    .help("空便签不会被恢复，避免每次启动弹出空白窗口"),
                 Field::switch("notes_reuse_empty", "优先复用空便签")
                     .help("热键打开时若已有空白便签，直接聚焦它而不是新建"),
-                Field::switch("notes_default_pinned", "新便签默认置顶"),
                 Field::select(
                     "notes_collapse_mode",
                     "失焦自动收起",
                     &[
                         ("off", "不收起"),
-                        ("pinned", "仅置顶便签"),
-                        ("all", "所有便签"),
+                        ("snapped", "靠近屏幕边缘时"),
+                        ("all", "所有窗口"),
                     ],
                 )
-                .help("收成屏幕边缘的小标签，鼠标移入展开；普通便签默认不收起。"),
-                Field::switch("notes_edge_snap", "拖动时靠近屏幕边缘自动吸附"),
+                .help("吸附在左/右/上边缘的便签失焦后收成小标签，窗口同时自动置顶；离开边缘恢复普通层级。"),
+                Field::switch("notes_edge_snap", "停手后靠近屏幕边缘自动吸附"),
             ],
         )]
     }

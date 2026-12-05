@@ -493,7 +493,6 @@
     "notesEmpty": "还没有便签，点「新建便签」开始记录",
     "notesNoMatch": "没有匹配的便签",
     "notesBlank": "空白便签",
-    "notesPinned": "置顶",
     "notesClear": "清空",
     "notesConfirmClear": "确认清空",
     "notesCleared": "已清空 {n} 条便签（已备份）",
@@ -647,9 +646,8 @@
     "saved": "已保存",
     "saveFailed": "保存失败",
     "saveFailedConfirm": "保存失败，仍要关闭吗？",
-    "pin": "置顶",
-    "unpin": "取消置顶",
     "new": "新建便签",
-    "close": "关闭"
+    "close": "关闭",
+    "closeTab": "关闭标签页"
   }
 }

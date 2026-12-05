@@ -313,7 +313,7 @@ impl NoteStore {
         self.notes.iter().find(|n| n.is_blank())
     }
 
-    pub fn new_note(&mut self, pinned: bool) -> Result<Note, String> {
+    pub fn new_note(&mut self) -> Result<Note, String> {
         if self.notes.len() >= MAX_NOTES {
             return Err(crate::i18n::t_or(
                 "error.notes.tooMany",
@@ -328,7 +328,7 @@ impl NoteStore {
             body: String::new(),
             created_ms: ms,
             updated_ms: ms,
-            pinned,
+            pinned: false,
             x: 0,
             y: 0,
             positioned: false,
@@ -368,19 +368,6 @@ impl NoteStore {
         note.h = h;
         note.positioned = true;
         self.save()
-    }
-
-    fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<(), String> {
-        let note = self.find_mut(id).ok_or_else(not_found)?;
-        note.pinned = pinned;
-        note.updated_ms = next_ms(note.updated_ms);
-        self.save()
-    }
-
-    pub fn toggle_pin(&mut self, id: &str) -> Result<bool, String> {
-        let pinned = self.find(id).ok_or_else(not_found)?.pinned;
-        self.set_pinned(id, !pinned)?;
-        Ok(!pinned)
     }
 
     /// 单窗口标签页：只把当前活动便签标记为 opened，其余全部 false。
@@ -565,8 +552,8 @@ pub fn get(id: &str) -> Result<Note, String> {
     lock().get(id).ok_or_else(not_found)
 }
 
-pub fn new_note(pinned: bool) -> Result<Note, String> {
-    lock().new_note(pinned)
+pub fn new_note() -> Result<Note, String> {
+    lock().new_note()
 }
 
 #[allow(dead_code)] // N1 热键复用空便签时启用
@@ -580,10 +567,6 @@ pub fn save_note(id: &str, title: &str, body: &str) -> Result<u64, String> {
 
 pub fn set_geometry(id: &str, x: i32, y: i32, w: u32, h: u32) -> Result<(), String> {
     lock().set_geometry(id, x, y, w, h)
-}
-
-pub fn toggle_pin(id: &str) -> Result<bool, String> {
-    lock().toggle_pin(id)
 }
 
 pub fn set_active(id: &str) -> Result<(), String> {
@@ -713,7 +696,7 @@ mod tests {
     fn crud_roundtrip_and_updated_ms_monotonic() {
         let dir = TempDir::new("crud");
         let mut store = NoteStore::load_from(&dir.path());
-        let note = store.new_note(false).unwrap();
+        let note = store.new_note().unwrap();
         let id = note.id.clone();
         let first = store.save_note(&id, "t", "hello").unwrap();
         let second = store.save_note(&id, "t2", "hello2").unwrap();
@@ -721,8 +704,6 @@ mod tests {
         store.set_geometry(&id, -100, 20, 10, 10).unwrap();
         let got = store.get(&id).unwrap();
         assert_eq!((got.x, got.y, got.w, got.h), (-100, 20, MIN_W, MIN_H));
-        assert!(store.toggle_pin(&id).unwrap());
-        assert!(store.get(&id).unwrap().pinned);
         assert!(store.delete(&id).unwrap());
         assert!(!store.delete(&id).unwrap());
     }
@@ -732,9 +713,9 @@ mod tests {
         let dir = TempDir::new("limit");
         let mut store = NoteStore::load_from(&dir.path());
         for _ in 0..MAX_NOTES {
-            store.new_note(false).unwrap();
+            store.new_note().unwrap();
         }
-        let err = store.new_note(false).unwrap_err();
+        let err = store.new_note().unwrap_err();
         assert!(err.contains("500"));
     }
 
@@ -742,7 +723,7 @@ mod tests {
     fn body_over_64kib_is_rejected() {
         let dir = TempDir::new("body");
         let mut store = NoteStore::load_from(&dir.path());
-        let id = store.new_note(false).unwrap().id;
+        let id = store.new_note().unwrap().id;
         let body = "x".repeat(MAX_BODY_BYTES + 1);
         let err = store.save_note(&id, "", &body).unwrap_err();
         assert!(err.contains("64"));
@@ -752,7 +733,7 @@ mod tests {
     fn title_is_truncated_to_200_chars() {
         let dir = TempDir::new("title");
         let mut store = NoteStore::load_from(&dir.path());
-        let id = store.new_note(false).unwrap().id;
+        let id = store.new_note().unwrap().id;
         let title: String = "字".repeat(250);
         store.save_note(&id, &title, "").unwrap();
         assert_eq!(store.get(&id).unwrap().title.chars().count(), 200);
@@ -762,7 +743,7 @@ mod tests {
     fn atomic_write_leaves_no_tmp_and_creates_bak() {
         let dir = TempDir::new("atomic");
         let mut store = NoteStore::load_from(&dir.path());
-        let id = store.new_note(false).unwrap().id;
+        let id = store.new_note().unwrap().id;
         store.save_note(&id, "a", "1").unwrap();
         store.save_note(&id, "b", "2").unwrap();
         assert!(dir.path().exists());
@@ -778,7 +759,7 @@ mod tests {
         let dir = TempDir::new("clear");
         let mut store = NoteStore::load_from(&dir.path());
         for i in 0..6 {
-            let id = store.new_note(false).unwrap().id;
+            let id = store.new_note().unwrap().id;
             store.save_note(&id, &format!("n{i}"), "body").unwrap();
             assert_eq!(store.clear().unwrap(), 1);
         }
@@ -795,8 +776,8 @@ mod tests {
     fn list_filters_and_sorts_by_updated() {
         let dir = TempDir::new("list");
         let mut store = NoteStore::load_from(&dir.path());
-        let a = store.new_note(false).unwrap().id;
-        let b = store.new_note(false).unwrap().id;
+        let a = store.new_note().unwrap().id;
+        let b = store.new_note().unwrap().id;
         store.save_note(&a, "alpha", "first").unwrap();
         store.save_note(&b, "beta", "second").unwrap();
         let rows = store.list(Some("alpha"));
@@ -811,7 +792,7 @@ mod tests {
     fn preview_is_capped_and_body_not_exposed_in_list() {
         let dir = TempDir::new("preview");
         let mut store = NoteStore::load_from(&dir.path());
-        let id = store.new_note(false).unwrap().id;
+        let id = store.new_note().unwrap().id;
         let body = "字".repeat(300);
         store.save_note(&id, "", &body).unwrap();
         let row = &store.list(None)[0];
@@ -823,7 +804,7 @@ mod tests {
     fn query_matches_title_and_body_case_insensitively() {
         let dir = TempDir::new("query");
         let mut store = NoteStore::load_from(&dir.path());
-        let id = store.new_note(false).unwrap().id;
+        let id = store.new_note().unwrap().id;
         store.save_note(&id, "Groceries", "Buy MILK").unwrap();
         assert_eq!(store.list(Some("milk")).len(), 1);
         assert_eq!(store.list(Some("grocer")).len(), 1);
@@ -835,7 +816,7 @@ mod tests {
         let dir = TempDir::new("clear-backup");
         let mut store = NoteStore::load_from(&dir.path());
         assert_eq!(store.clear().unwrap(), 0);
-        let id = store.new_note(false).unwrap().id;
+        let id = store.new_note().unwrap().id;
         store.save_note(&id, "keepme", "backup-body").unwrap();
         assert_eq!(store.clear().unwrap(), 1);
         let trash = fs::read_dir(&dir.0)
@@ -853,7 +834,7 @@ mod tests {
     fn blank_note_detection_ignores_whitespace() {
         let dir = TempDir::new("blank");
         let mut store = NoteStore::load_from(&dir.path());
-        let id = store.new_note(false).unwrap().id;
+        let id = store.new_note().unwrap().id;
         assert!(store.find_blank().is_some());
         store.save_note(&id, "  ", " \n ").unwrap();
         assert!(store.find_blank().is_some());

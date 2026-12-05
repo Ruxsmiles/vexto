@@ -25,8 +25,7 @@ pub async fn note_get(id: String, window: tauri::WebviewWindow) -> Result<Value,
 
 #[tauri::command]
 pub async fn note_new(app: AppHandle) -> Result<Value, String> {
-    let cfg = crate::config::load();
-    let note = store::new_note(cfg.notes_default_pinned)?;
+    let note = store::new_note()?;
     tabs::open(&app, Some(note.id.clone()))?;
     notify(&app);
     Ok(json!({
@@ -78,14 +77,6 @@ pub async fn note_set_geometry(id: String, x: i32, y: i32, w: u32, h: u32) -> Re
 }
 
 #[tauri::command]
-pub async fn note_toggle_pin(id: String, app: AppHandle) -> Result<bool, String> {
-    let pinned = store::toggle_pin(&id)?;
-    tabs::apply_pin(&app, &id, pinned);
-    notify(&app);
-    Ok(pinned)
-}
-
-#[tauri::command]
 pub async fn note_delete(id: String, app: AppHandle) -> Result<bool, String> {
     let ok = store::delete(&id)?;
     if ok {
@@ -105,6 +96,13 @@ pub async fn note_clear(app: AppHandle) -> Result<u32, String> {
 
 #[tauri::command]
 pub async fn note_close(app: AppHandle) -> Result<(), String> {
+    // 关闭窗口时如果当前便签从未输入过任何内容，直接回收，避免空便签
+    // 越积越多、下次启动又被恢复。
+    if let Some(id) = tabs::active_id() {
+        if store::get(&id).map(|n| n.is_blank()).unwrap_or(false) {
+            let _ = store::delete(&id);
+        }
+    }
     tabs::close(&app)?;
     notify(&app);
     Ok(())

@@ -493,7 +493,6 @@
     "notesEmpty": "Aún no hay notas. Pulsa Nueva nota para empezar",
     "notesNoMatch": "No hay notas coincidentes",
     "notesBlank": "Nota vacía",
-    "notesPinned": "Fijada",
     "notesClear": "Vaciar",
     "notesConfirmClear": "Confirmar vaciado",
     "notesCleared": "Se vaciaron {n} notas (con copia de seguridad)",
@@ -647,9 +646,8 @@
     "saved": "Guardado",
     "saveFailed": "Error al guardar",
     "saveFailedConfirm": "No se pudo guardar. ¿Cerrar de todos modos?",
-    "pin": "Fijar arriba",
-    "unpin": "Desanclar",
     "new": "Nueva nota",
-    "close": "Cerrar"
+    "close": "Cerrar",
+    "closeTab": "Cerrar pestaña"
   }
 }

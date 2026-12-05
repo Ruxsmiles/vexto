@@ -493,7 +493,6 @@
     "notesEmpty": "No notes yet. Click New note to start writing",
     "notesNoMatch": "No matching notes",
     "notesBlank": "Blank note",
-    "notesPinned": "Pinned",
     "notesClear": "Clear",
     "notesConfirmClear": "Confirm clear",
     "notesCleared": "Cleared {n} notes (backed up)",
@@ -647,9 +646,8 @@
     "saved": "Saved",
     "saveFailed": "Save failed",
     "saveFailedConfirm": "Saving failed. Close anyway?",
-    "pin": "Pin on top",
-    "unpin": "Unpin",
     "new": "New note",
-    "close": "Close"
+    "close": "Close",
+    "closeTab": "Close tab"
   }
 }

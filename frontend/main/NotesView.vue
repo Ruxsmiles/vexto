@@ -200,9 +200,6 @@ onBeforeUnmount(() => {
         <article v-for="row in rows" :key="row.id" class="notes-row">
           <div class="notes-main" @click="openNote(row)">
             <div class="notes-title">
-              <span v-if="row.pinned" class="notes-pin" :title="$t('main.notesPinned')">
-                <Icon name="pin" :size="12" />
-              </span>
               <span class="notes-title-text">{{ row.title || $t("main.notesBlank") }}</span>
             </div>
             <div class="notes-preview">{{ row.preview || $t("main.notesBlank") }}</div>
@@ -274,11 +271,6 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
   font-size: var(--fs-md);
   font-weight: 600;
-}
-
-.notes-pin {
-  display: inline-flex;
-  color: var(--accent);
 }
 
 .notes-title-text {

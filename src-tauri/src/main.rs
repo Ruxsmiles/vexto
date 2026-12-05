@@ -3435,7 +3435,6 @@ fn main() {
             notes::commands::note_window_state,
             notes::commands::note_save,
             notes::commands::note_set_geometry,
-            notes::commands::note_toggle_pin,
             notes::commands::note_delete,
             notes::commands::note_clear,
             notes::commands::note_close,

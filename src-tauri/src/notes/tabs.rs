@@ -17,7 +17,7 @@ use super::store::{self, Note};
 pub const NOTES_LABEL: &str = "notes";
 const TAB_W: u32 = 64;
 const TAB_H: u32 = 96;
-const EDGE_SNAP_PX: f64 = 18.0;
+const EDGE_SNAP_PX: f64 = 24.0;
 
 static ACTIVE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 static COLLAPSED: LazyLock<Mutex<Option<CollapsedInfo>>> = LazyLock::new(|| Mutex::new(None));
@@ -30,11 +30,23 @@ static EXPAND_PENDING: AtomicBool = AtomicBool::new(false);
 static ANIM_GEN: AtomicU64 = AtomicU64::new(0);
 /// 几何上报代次：每次移动/缩放只让最后一个防抖线程落盘。
 static GEOMETRY_SEQ: AtomicU64 = AtomicU64::new(0);
+/// 吸附代次：停手后只执行最后一次吸附检查。
+static SNAP_SEQ: AtomicU64 = AtomicU64::new(0);
+/// 本轮是否真的吸附过。不能用「离边缘多近」判断：新便签默认位置就在
+/// 右侧 24 px，按距离会被误判成已吸附，一失焦就收起。
+static DOCKED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Edge {
     Left,
     Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dock {
+    Left,
+    Right,
+    Top,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -87,7 +99,6 @@ pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
-        let _ = win.set_always_on_top(note.pinned);
         emit_active(app, &id);
         return Ok(());
     }
@@ -100,24 +111,24 @@ pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         .decorations(false)
         .shadow(true)
         .resizable(true)
-        .always_on_top(note.pinned)
+        .always_on_top(false)
         .visible(false)
         .additional_browser_args(crate::popup::WEBVIEW_ARGS)
         .build()
         .map_err(|e| format!("创建便签窗口失败：{e}"))?;
     let _ = win.set_position(PhysicalPosition::new(px, py));
     let _ = win.set_size(PhysicalSize::new(pw, ph));
+    DOCKED.store(false, Ordering::SeqCst);
     install_events(&win, app.clone());
     emit_active(app, &id);
     Ok(())
 }
 
 pub fn set_active(app: &AppHandle, id: &str) -> Result<(), String> {
-    let note = store::get(id)?;
+    store::get(id)?;
     set_active_id(Some(id.to_string()));
     store::set_active(id)?;
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
-        let _ = win.set_always_on_top(note.pinned);
         // 切换标签不移动窗口；把当前窗口几何记到新标签，重启时沿用。
         if let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) {
             let scale = win.scale_factor().unwrap_or(1.0);
@@ -143,11 +154,19 @@ pub fn set_active(app: &AppHandle, id: &str) -> Result<(), String> {
 pub fn close(app: &AppHandle) -> Result<(), String> {
     let _ = store::clear_window_open();
     set_active_id(None);
-    *COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let collapsed_info = COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).take();
     EXPAND_PENDING.store(false, Ordering::SeqCst);
     ANIM_GEN.fetch_add(1, Ordering::SeqCst);
     ANIMATING.store(false, Ordering::SeqCst);
+    DOCKED.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
+        // 关窗时如果正收成贴边小标签，先把几何还原成展开态再隐藏：
+        // 否则下次从工具箱打开会是一个 64×96、又无法展开的窗口。
+        if let Some(info) = collapsed_info {
+            let _ = win.set_position(info.expanded_pos);
+            let _ = win.set_size(info.expanded_size);
+            let _ = app.emit("note:collapsed", false);
+        }
         let _ = win.hide();
         if win.is_visible().unwrap_or(false) {
             let _ = win.destroy();
@@ -164,6 +183,7 @@ pub fn close_all(app: &AppHandle) {
     EXPAND_PENDING.store(false, Ordering::SeqCst);
     ANIM_GEN.fetch_add(1, Ordering::SeqCst);
     ANIMATING.store(false, Ordering::SeqCst);
+    DOCKED.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(NOTES_LABEL) {
         let _ = win.destroy();
         crate::mem::trim_soon(1200);
@@ -191,7 +211,7 @@ pub fn hotkey_pressed(app: &AppHandle) {
             return;
         }
     }
-    match store::new_note(cfg.notes_default_pinned) {
+    match store::new_note() {
         Ok(note) => {
             let _ = open(app, Some(note.id));
         }
@@ -204,20 +224,19 @@ pub fn restore_on_start(app: &AppHandle) {
     if !cfg.enable_notes || !cfg.notes_restore_on_start {
         return;
     }
-    if let Some(note) = store::restore_candidates().first() {
-        if let Err(e) = open(app, Some(note.id.clone())) {
-            crate::dlog::dlog(&format!("notes: 启动恢复失败：{e}"));
+    // 空便签不恢复：用户看到一张空白窗口会以为程序每次启动都在自动新建。
+    // 上次退出时留下的空便签也顺手清掉，避免长期堆在工具箱列表里。
+    let candidates = store::restore_candidates();
+    match candidates.iter().find(|n| !n.is_blank()) {
+        Some(note) => {
+            if let Err(e) = open(app, Some(note.id.clone())) {
+                crate::dlog::dlog(&format!("notes: 启动恢复失败：{e}"));
+            }
         }
-    }
-}
-
-pub fn apply_pin(app: &AppHandle, id: &str, pinned: bool) {
-    if active().as_deref() == Some(id) {
-        if let Some(win) = app.get_webview_window(NOTES_LABEL) {
-            let _ = win.set_always_on_top(pinned);
-        }
-        if !pinned && crate::config::load().notes_collapse_mode == "pinned" {
-            let _ = expand(app);
+        None => {
+            for note in &candidates {
+                let _ = store::delete(&note.id);
+            }
         }
     }
 }
@@ -239,11 +258,32 @@ pub fn after_delete(app: &AppHandle, deleted: &str) {
     }
 }
 
-pub fn should_collapse(note: &Note) -> bool {
+/// 便签是否停靠在屏幕边缘；只有吸附过的便签失焦才收起。
+fn docked_at(app: &AppHandle, pos: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> Option<Dock> {
+    let (ax, ay, aw, _ah, scale) = work_area_for(
+        app,
+        pos.x + size.width as i32 / 2,
+        pos.y + size.height as i32 / 2,
+    );
+    let threshold = (EDGE_SNAP_PX * scale).round() as i32;
+    if pos.x - ax <= threshold {
+        return Some(Dock::Left);
+    }
+    if ax + aw - (pos.x + size.width as i32) <= threshold {
+        return Some(Dock::Right);
+    }
+    if pos.y - ay <= threshold {
+        return Some(Dock::Top);
+    }
+    None
+}
+
+pub fn should_collapse() -> bool {
     match crate::config::load().notes_collapse_mode.as_str() {
         "off" => false,
         "all" => true,
-        _ => note.pinned,
+        // 兼容旧配置里的 "pinned"：置顶开关已移除，按「吸附边缘才收起」处理。
+        _ => DOCKED.load(Ordering::SeqCst),
     }
 }
 
@@ -276,11 +316,7 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     {
         return Ok(());
     }
-    let Some(id) = active() else {
-        return Ok(());
-    };
-    let note = store::get(&id)?;
-    if !should_collapse(&note) {
+    if !should_collapse() {
         return Ok(());
     }
     let Some(win) = app.get_webview_window(NOTES_LABEL) else {
@@ -304,16 +340,10 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     } else {
         Edge::Right
     };
-    let tab_y = pos.y.clamp(ay, (ay + ah - th as i32).max(ay));
-    let expanded_x = if edge == Edge::Right {
-        (ax + aw - size.width as i32).max(ax)
-    } else {
-        ax
-    };
-    let expanded_y = (tab_y + th as i32 / 2 - size.height as i32 / 2)
-        .clamp(ay, (ay + ah - size.height as i32).max(ay));
+    // 记住收起前的真实几何，展开时原样恢复；从标签位置反推会让窗口
+    // 每次收起/展开都漂移几个像素。
     *COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(CollapsedInfo {
-        expanded_pos: PhysicalPosition::new(expanded_x, expanded_y),
+        expanded_pos: pos,
         expanded_size: size,
     });
     let tab_x = if edge == Edge::Right {
@@ -321,6 +351,10 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     } else {
         ax
     };
+    let tab_y = (pos.y + (size.height as i32 - th as i32) / 2)
+        .clamp(ay, (ay + ah - th as i32).max(ay));
+    // 吸附收起后自动置顶；未吸附的窗口保持普通层级。
+    let _ = win.set_always_on_top(true);
     let _ = app.emit("note:collapsed", true);
     animate_to(
         app,
@@ -329,6 +363,7 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
         size,
         PhysicalPosition::new(tab_x, tab_y),
         PhysicalSize::new(tw, th),
+        false,
     );
     Ok(())
 }
@@ -354,6 +389,7 @@ pub fn expand(app: &AppHandle) -> Result<bool, String> {
             from_size,
             info.expanded_pos,
             info.expanded_size,
+            true,
         );
         Ok(true)
     } else {
@@ -368,6 +404,7 @@ fn animate_to(
     from_size: PhysicalSize<u32>,
     to_pos: PhysicalPosition<i32>,
     to_size: PhysicalSize<u32>,
+    recheck_topmost: bool,
 ) {
     let gen = ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     ANIMATING.store(true, Ordering::SeqCst);
@@ -394,46 +431,73 @@ fn animate_to(
             let _ = win.set_size(PhysicalSize::new(w, h));
         }
         ANIMATING.store(false, Ordering::SeqCst);
+        if recheck_topmost {
+            if let Some(w) = app.get_webview_window(NOTES_LABEL) {
+                let _ = w.set_always_on_top(docked_at(&app, to_pos, to_size).is_some());
+            }
+        }
         if EXPAND_PENDING.swap(false, Ordering::SeqCst) {
             let _ = expand(&app);
         }
     });
 }
 
-fn snap_to_edge(app: &AppHandle) {
+fn schedule_snap(app: &AppHandle) {
     if ANIMATING.load(Ordering::SeqCst)
         || COLLAPSED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
         || !crate::config::load().notes_edge_snap
     {
         return;
     }
-    let Some(win) = app.get_webview_window(NOTES_LABEL) else {
-        return;
-    };
-    let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
-        return;
-    };
-    let (ax, ay, aw, ah, scale) = work_area_for(
-        app,
-        pos.x + size.width as i32 / 2,
-        pos.y + size.height as i32 / 2,
-    );
-    let threshold = (EDGE_SNAP_PX * scale).round() as i32;
-    let mut nx = pos.x;
-    let mut ny = pos.y;
-    if pos.x - ax <= threshold {
-        nx = ax;
-    } else if ax + aw - (pos.x + size.width as i32) <= threshold {
-        nx = ax + aw - size.width as i32;
-    }
-    if pos.y - ay <= threshold {
-        ny = ay;
-    } else if ay + ah - (pos.y + size.height as i32) <= threshold {
-        ny = ay + ah - size.height as i32;
-    }
-    if nx != pos.x || ny != pos.y {
-        let _ = win.set_position(PhysicalPosition::new(nx, ny));
-    }
+    let seq = SNAP_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // 停手之后才吸附：拖动过程中不抢位置，用户才能把窗口从边缘拖出来。
+        std::thread::sleep(Duration::from_millis(160));
+        if SNAP_SEQ.load(Ordering::SeqCst) != seq {
+            return;
+        }
+        if ANIMATING.load(Ordering::SeqCst)
+            || COLLAPSED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+        {
+            return;
+        }
+        let Some(win) = app.get_webview_window(NOTES_LABEL) else {
+            return;
+        };
+        let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
+            return;
+        };
+        let (ax, ay, aw, _ah, scale) = work_area_for(
+            &app,
+            pos.x + size.width as i32 / 2,
+            pos.y + size.height as i32 / 2,
+        );
+        let threshold = (EDGE_SNAP_PX * scale).round() as i32;
+        let mut nx = pos.x;
+        let mut ny = pos.y;
+        let mut dock = None;
+        // 左右优先于上：窗口同时在左上/右上角时只贴左右边。
+        if pos.x - ax <= threshold {
+            nx = ax;
+            dock = Some(Dock::Left);
+        } else if ax + aw - (pos.x + size.width as i32) <= threshold {
+            nx = ax + aw - size.width as i32;
+            dock = Some(Dock::Right);
+        } else if pos.y - ay <= threshold {
+            ny = ay;
+            dock = Some(Dock::Top);
+        }
+        if nx != pos.x || ny != pos.y {
+            let _ = win.set_position(PhysicalPosition::new(nx, ny));
+        }
+        DOCKED.store(dock.is_some(), Ordering::SeqCst);
+        // 吸附后自动置顶；离开边缘恢复普通层级。
+        let _ = win.set_always_on_top(dock.is_some());
+    });
 }
 
 fn schedule_geometry(app: &AppHandle, label: &str) {
@@ -494,7 +558,7 @@ fn install_events(win: &tauri::WebviewWindow, app: AppHandle) {
     let label = win.label().to_string();
     win.on_window_event(move |event| match event {
         tauri::WindowEvent::Moved(_) => {
-            snap_to_edge(&app);
+            schedule_snap(&app);
             schedule_geometry(&app, &label);
         }
         tauri::WindowEvent::Resized(_) => {

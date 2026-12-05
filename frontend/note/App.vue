@@ -9,9 +9,9 @@ const win = window.__TAURI__.window.getCurrentWindow();
 
 const notes = ref([]);
 const activeId = ref("");
+const openedIds = ref([]);
 const title = ref("");
 const body = ref("");
-const pinned = ref(false);
 const status = ref("saved");
 const errorText = ref("");
 const titleEl = ref(null);
@@ -36,12 +36,20 @@ const resizeDirs = [
   ["rz-sw", "SouthWest"],
 ];
 
-const activeTab = computed(() => notes.value.find((n) => n.id === activeId.value));
+const openTabs = computed(() =>
+  openedIds.value
+    .map((id) => notes.value.find((n) => n.id === id))
+    .filter(Boolean),
+);
 const statusText = computed(() => {
   if (status.value === "saving") return t("notes.saving");
   if (status.value === "error") return t("notes.saveFailed");
   return t("notes.saved");
 });
+
+function addOpen(id) {
+  if (id && !openedIds.value.includes(id)) openedIds.value.push(id);
+}
 
 function tabLabel(note) {
   const text = String(note && note.title ? note.title : "").trim();
@@ -65,6 +73,10 @@ function onStatus(next, err) {
 async function loadTabs() {
   const list = (await invoke("note_list", { query: null })) || [];
   notes.value = list.slice().sort((a, b) => a.created_ms - b.created_ms);
+  // 工具箱里删掉的便签不再占着标签。
+  openedIds.value = openedIds.value.filter((id) =>
+    notes.value.some((n) => n.id === id),
+  );
 }
 
 async function loadActive(id) {
@@ -72,14 +84,12 @@ async function loadActive(id) {
     activeId.value = "";
     title.value = "";
     body.value = "";
-    pinned.value = false;
     return;
   }
   const note = await invoke("note_get", { id });
   activeId.value = id;
   title.value = note.title || "";
   body.value = note.body || "";
-  pinned.value = !!note.pinned;
 }
 
 async function selectTab(id) {
@@ -90,11 +100,25 @@ async function selectTab(id) {
   await loadTabs();
 }
 
-async function togglePin() {
-  if (!activeId.value) return;
+/// 关闭单个标签：只从标签栏移除，不删除便签本身。
+async function closeTab(id) {
+  if (!id) return;
+  if (id !== activeId.value) {
+    openedIds.value = openedIds.value.filter((x) => x !== id);
+    return;
+  }
+  await controller?.flush();
+  const idx = openedIds.value.indexOf(id);
+  const next = openedIds.value[idx + 1] || openedIds.value[idx - 1];
+  openedIds.value = openedIds.value.filter((x) => x !== id);
+  if (!next) {
+    // 最后一个标签：关闭整个便签窗口。
+    await requestClose();
+    return;
+  }
   try {
-    pinned.value = await invoke("note_toggle_pin", { id: activeId.value });
-    await loadTabs();
+    await invoke("note_set_active", { id: next });
+    await loadActive(next);
   } catch (e) {
     errorText.value = String(e && e.message ? e.message : e);
   }
@@ -104,6 +128,7 @@ async function newNote() {
   try {
     await controller?.flush();
     const meta = await invoke("note_new");
+    addOpen(meta.id);
     await loadTabs();
     await loadActive(meta.id);
     await nextTick();
@@ -190,6 +215,7 @@ async function onActiveEvent(ev) {
   revive();
   const id = ev && typeof ev.payload === "string" ? ev.payload : "";
   if (!id) return;
+  addOpen(id);
   if (id === activeId.value) {
     await loadTabs();
     return;
@@ -216,6 +242,7 @@ onMounted(async () => {
     await loadTabs();
     let id = state && state.active ? state.active : "";
     if (!id && notes.value.length) id = notes.value[0].id;
+    addOpen(id);
     await loadActive(id);
   } catch (e) {
     errorText.value = String(e && e.message ? e.message : e);
@@ -304,16 +331,6 @@ onBeforeUnmount(() => {
         <div class="note-actions" @mousedown.stop>
           <button
             type="button"
-            class="note-btn"
-            :class="{ on: pinned }"
-            :title="pinned ? $t('notes.unpin') : $t('notes.pin')"
-            :aria-label="pinned ? $t('notes.unpin') : $t('notes.pin')"
-            @click="togglePin"
-          >
-            <Icon name="pin" :size="14" />
-          </button>
-          <button
-            type="button"
             class="note-btn close"
             :title="$t('notes.close')"
             :aria-label="$t('notes.close')"
@@ -324,19 +341,31 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <div v-if="notes.length" class="note-tabs">
-        <button
-          v-for="n in notes"
+      <div class="note-tabs">
+        <div
+          v-for="n in openTabs"
           :key="n.id"
-          type="button"
-          class="note-tab-btn"
+          class="note-tab-item"
           :class="{ active: n.id === activeId }"
-          :title="tabLabel(n)"
-          @click="selectTab(n.id)"
         >
-          <Icon v-if="n.pinned" name="pin" :size="10" />
-          <span class="note-tab-text">{{ tabLabel(n) }}</span>
-        </button>
+          <button
+            type="button"
+            class="note-tab-main"
+            :title="tabLabel(n)"
+            @click="selectTab(n.id)"
+          >
+            <span class="note-tab-text">{{ tabLabel(n) }}</span>
+          </button>
+          <button
+            type="button"
+            class="note-tab-x"
+            :title="$t('notes.closeTab')"
+            :aria-label="$t('notes.closeTab')"
+            @click.stop="closeTab(n.id)"
+          >
+            <Icon name="close" :size="10" />
+          </button>
+        </div>
         <button
           class="note-tab-add"
           type="button"
@@ -507,27 +536,62 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.note-tab-btn {
+.note-tab-item {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 170px;
+  border-radius: var(--r-sm);
+  background: transparent;
+}
+
+.note-tab-item:hover { background: var(--bg-hover); }
+.note-tab-item.active { background: var(--accent-soft); }
+
+.note-tab-main {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: 0 0 auto;
-  max-width: 150px;
-  padding: 4px 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 2px 4px 8px;
   border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
+  background: none;
   color: var(--text-muted);
   font: inherit;
   font-size: var(--fs-xs);
   cursor: pointer;
 }
 
-.note-tab-btn:hover { background: var(--bg-hover); }
-.note-tab-btn.active {
-  color: var(--text-primary);
-  background: var(--accent-soft);
+.note-tab-item.active .note-tab-main { color: var(--text-primary); }
+
+.note-tab-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
 }
+
+/* 当前标签常显关闭按钮；其它标签悬停才出现。 */
+.note-tab-item:hover .note-tab-x,
+.note-tab-item.active .note-tab-x {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.note-tab-x:hover { background: var(--danger, #d9534f); color: #fff; }
 
 .note-tab-text {
   overflow: hidden;
