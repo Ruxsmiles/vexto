@@ -20,7 +20,6 @@ let controller = null;
 let unlistenClose = null;
 let unlistenCollapsed = null;
 let unlistenActive = null;
-let unlistenChanged = null;
 let leaveTimer = null;
 let closing = false;
 /// 展开后的短暂宽限期：从边线展开时光标可能还在窗口外，不能马上又收起。
@@ -52,23 +51,8 @@ function addOpen(id) {
   if (id && !openedIds.value.includes(id)) openedIds.value.push(id);
 }
 
-/// 标签标题取正文第一句话，和后端落盘时的推导保持一致。
-function deriveTitle(text) {
-  const stops = new Set(["\n", "\r", "。", "！", "？", "!", "?", ";"]);
-  let out = "";
-  for (const ch of String(text || "").trim()) {
-    if (stops.has(ch)) break;
-    out += ch;
-    if ([...out].length >= 60) break;
-  }
-  return out.trim();
-}
-
+/// 标签标题只读后端保存后的 title，避免输入/输入法组词时反复重渲染标签条。
 function tabLabel(note) {
-  if (note.id === activeId.value) {
-    const live = deriveTitle(body.value);
-    if (live) return live;
-  }
   const text = String(note && note.title ? note.title : "").trim();
   return text || t("main.notesBlank");
 }
@@ -91,6 +75,14 @@ function onInput() {
 function onStatus(next, err) {
   status.value = next;
   if (err) errorText.value = String(err && err.message ? err.message : err);
+}
+
+/// 保存完成后只更新当前标签的标题/时间，不再重新拉整份列表。
+function onSaved(id, res) {
+  const meta = notes.value.find((n) => n.id === id);
+  if (!meta) return;
+  if (res && typeof res.title === "string") meta.title = res.title;
+  if (res && res.updated_ms) meta.updated_ms = Number(res.updated_ms) || meta.updated_ms;
 }
 
 async function loadTabs() {
@@ -262,15 +254,10 @@ async function onActiveEvent(ev) {
   await loadTabs();
 }
 
-async function onChanged() {
-  try {
-    await loadTabs();
-    if (!activeId.value && notes.value.length) {
-      await loadActive(notes.value[0].id);
-    }
-  } catch {
-    // 保存事件刷新失败不阻塞编辑
-  }
+/// 窗口重新获得焦点时刷新标签列表，补上工具箱里删除的非活动便签。
+function onWindowFocus() {
+  revive();
+  void loadTabs();
 }
 
 onMounted(async () => {
@@ -290,6 +277,7 @@ onMounted(async () => {
     getId: () => activeId.value,
     getValues: values,
     onStatus,
+    onSaved,
   });
 
   try {
@@ -309,16 +297,12 @@ onMounted(async () => {
       "notes:active",
       onActiveEvent,
     );
-    unlistenChanged = await window.__TAURI__.event.listen(
-      "notes:changed",
-      onChanged,
-    );
   } catch {
     // 事件通道不可用时仍可编辑当前标签
   }
 
   window.addEventListener("blur", flushOnBlur);
-  window.addEventListener("focus", revive);
+  window.addEventListener("focus", onWindowFocus);
   document.addEventListener("visibilitychange", flushOnHidden);
 
   await nextTick();
@@ -328,12 +312,11 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("blur", flushOnBlur);
-  window.removeEventListener("focus", revive);
+  window.removeEventListener("focus", onWindowFocus);
   document.removeEventListener("visibilitychange", flushOnHidden);
   if (typeof unlistenClose === "function") unlistenClose();
   if (typeof unlistenCollapsed === "function") unlistenCollapsed();
   if (typeof unlistenActive === "function") unlistenActive();
-  if (typeof unlistenChanged === "function") unlistenChanged();
   if (leaveTimer) clearTimeout(leaveTimer);
 });
 </script>

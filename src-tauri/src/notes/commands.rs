@@ -66,9 +66,17 @@ pub async fn note_save(
     window: tauri::WebviewWindow,
 ) -> Result<Value, String> {
     let id = resolve_id(id, &window);
-    let updated_ms = store::save_note(&id, &title, &body)?;
+    // 整份 notes.json 的复制/写入放到阻塞池，避免占住异步运行时线程。
+    let id_for_save = id.clone();
+    let (updated_ms, title) = tauri::async_runtime::spawn_blocking(move || {
+        let updated_ms = store::save_note(&id_for_save, &title, &body)?;
+        let title = store::get(&id_for_save)?.title;
+        Ok::<_, String>((updated_ms, title))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     notify(&app);
-    Ok(json!({ "updated_ms": updated_ms }))
+    Ok(json!({ "updated_ms": updated_ms, "title": title }))
 }
 
 #[tauri::command]
@@ -140,5 +148,7 @@ fn resolve_id(id: String, window: &tauri::WebviewWindow) -> String {
 }
 
 fn notify(app: &AppHandle) {
-    let _ = app.emit("notes:changed", ());
+    // 只有主工具箱的便签页需要刷新；不要广播到设置/邮件等窗口，
+    // 否则每次自动保存都会给所有 WebView 发一条 IPC。
+    let _ = app.emit_to(crate::popup::MAIN_LABEL, "notes:changed", ());
 }

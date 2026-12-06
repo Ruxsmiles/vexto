@@ -7,6 +7,7 @@ import { t } from "../i18n/index.js";
 
 const toast = useToast();
 const invoke = window.__TAURI__.core.invoke;
+const props = defineProps({ active: { type: Boolean, default: false } });
 
 const rows = ref([]);
 const keyword = ref("");
@@ -99,8 +100,16 @@ function onDelete(row) {
 }
 
 function onFocus() {
-  load();
+  if (props.active) load();
 }
+
+// 只在便签页可见时刷新，避免后台编辑便签时反复重渲染隐藏列表。
+watch(
+  () => props.active,
+  (visible) => {
+    if (visible) void load();
+  },
+);
 
 async function onClear() {
   if (!total.value) return;
@@ -127,11 +136,15 @@ async function onClear() {
 }
 
 onMounted(async () => {
-  await load();
+  if (props.active) await load();
   window.addEventListener("focus", onFocus);
   try {
     const listen = window.__TAURI__.event.listen;
-    unlisteners.push(await listen("notes:changed", () => load()));
+    unlisteners.push(
+      await listen("notes:changed", () => {
+        if (props.active) load();
+      }),
+    );
     unlisteners.push(await listen("notes:limit", (ev) => toast.show(String(ev.payload), { kind: "error" })));
     unlisteners.push(await listen("notes:open-failed", (ev) => toast.show(String(ev.payload), { kind: "error" })));
   } catch {

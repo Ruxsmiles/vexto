@@ -14,6 +14,6 @@ const nav = inject("navToggle", null);
     :aria-label="nav.collapsed.value ? $t('main.navExpand') : $t('main.navCollapse')"
     @click="nav.toggle()"
   >
-    <Icon :name="nav.collapsed.value ? 'panel-open' : 'panel-close'" :size="16" />
+    <Icon :name="nav.collapsed.value ? 'panel-open' : 'panel-close'" :size="22" />
   </button>
 </template>

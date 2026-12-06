@@ -1568,7 +1568,7 @@ fn preview_close(app: AppHandle) {
 
 /// 设置页左列表的唯一数据源。
 #[tauri::command]
-fn list_tools() -> Vec<Value> {
+async fn list_tools() -> Vec<Value> {
     tools::registry::all()
         .into_iter()
         .map(|t| {
@@ -1599,7 +1599,7 @@ fn get_ui_locale() -> String {
 
 /// 取一个工具自己的字段值（只返回它声明过的 key）。
 #[tauri::command]
-fn get_tool_config(tool_id: String) -> ToolConfigOut {
+async fn get_tool_config(tool_id: String) -> ToolConfigOut {
     let cfg = config::load();
     let all = config_to_map(&cfg);
     let mut out = Map::new();

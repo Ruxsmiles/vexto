@@ -484,7 +484,7 @@ fn animate_to(
                 let _ = app.emit("note:collapsed", true);
                 // WebView 在窗口失焦且只剩一条边时不派发 mousemove，
                 // 由后端轮询光标，移入边线即展开。
-                watch_collapsed_hover(app.clone());
+                watch_collapsed_hover(app.clone(), to_pos, to_size);
             }
             AnimKind::Expand => {
                 if let Some(w) = app.get_webview_window(NOTES_LABEL) {
@@ -502,7 +502,12 @@ fn animate_to(
 
 /// 收起后轮询光标：只要光标进入窗口（此时窗口只剩边缘一条），就展开。
 /// 收起期间 WebView 可能收不到鼠标事件，不能只靠前端 mouseenter。
-fn watch_collapsed_hover(app: AppHandle) {
+/// 使用收起后的固定矩形，轮询期间不再调用窗口 API，避免给主线程添负担。
+fn watch_collapsed_hover(
+    app: AppHandle,
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) {
     std::thread::spawn(move || {
         loop {
             if COLLAPSED
@@ -513,21 +518,20 @@ fn watch_collapsed_hover(app: AppHandle) {
                 return;
             }
             if ANIMATING.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(60));
+                std::thread::sleep(Duration::from_millis(80));
                 continue;
             }
-            let Some(win) = app.get_webview_window(NOTES_LABEL) else {
-                return;
-            };
-            if !win.is_visible().unwrap_or(false) {
-                return;
-            }
-            if cursor_inside(&win) {
+            let (cx, cy) = crate::popup::cursor();
+            if cx >= pos.x
+                && cx < pos.x + size.width as i32
+                && cy >= pos.y
+                && cy < pos.y + size.height as i32
+            {
                 crate::dlog::dlog("notes: 光标进入边线，触发展开");
                 let _ = expand(&app);
                 return;
             }
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(80));
         }
     });
 }

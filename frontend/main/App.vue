@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
             type="button"
             @click="setView(tool.id)"
           >
-            <span class="nav-ico"><Icon :name="tool.icon" :size="16" /></span>
+            <span class="nav-ico"><Icon :name="tool.icon" :size="20" /></span>
             <span class="nav-label">{{ $t(tool.labelKey) }}</span>
             <span
               v-if="tool.id === 'download'"
@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
         <TranslateView v-show="view === 'translate'" />
         <ScreenshotView v-show="view === 'screenshot'" />
         <ClipboardView v-show="view === 'clipboard'" />
-        <NotesView v-show="view === 'notes'" />
+        <NotesView v-show="view === 'notes'" :active="view === 'notes'" />
         <MailView v-show="view === 'mail'" />
       </template>
     </div>

@@ -33,7 +33,7 @@ A lightweight Windows tray toolbox that combines select-to-translate, screenshot
 | Notes | `Ctrl+Alt+N` opens a single note window with card-style tabs that list only the notes opened in this session; tab titles show at most 4 characters with an ellipsis. The window starts at the right-middle of the screen and counts as docked once it is within 24 px of the left/right/top edge when you stop dragging (it is not pulled flush, and dragging off-screen snaps back); a docked note that loses focus slides off-screen and leaves a 5 px indicator line at the edge, expanding on hover; a snapped or collapsed window stays on top automatically and is hidden from the taskbar while docked, reappearing when it leaves the edge; the body is the content and the tab title is taken from its first sentence; autosave after 400 ms; search, open, delete and clear history in the toolbox |
 | Mail | Multi-account IMAP receive / SMTP send, authorization codes encrypted with Windows DPAPI; new-mail notifications with verification-code extraction and clipboard copy; text-only first release, no Outlook / Microsoft 365 |
 | UI language | Simplified Chinese / English / 日本語 / 한국어 / Español; follows the system by default and switches instantly in Settings |
-| Appearance | Light / Dark / Follow system, six accent colors plus a color picker; the toolbox sidebar can collapse to icons only, with the toggle at the left of the content title |
+| Appearance | Light / Dark / Follow system, six accent colors plus a color picker; the toolbox sidebar can collapse to icons only, with the toggle at the left of the content title using a panel-arrow icon; sidebar icons match the settings window size (20 px) |
 
 ## Screenshots
 

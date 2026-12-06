@@ -2,7 +2,7 @@
 //
 // 保存必须串行：上一次 `note_save` 返回后才发下一次，否则网络/IPC 乱序会让
 // 旧内容覆盖新内容。`updated_ms` 只由后端生成，这里只保存返回值。
-export function createNoteController({ invoke, getId, getValues, onStatus }) {
+export function createNoteController({ invoke, getId, getValues, onStatus, onSaved }) {
   let timer = null;
   let pending = false;
   let changed = false;
@@ -18,6 +18,7 @@ export function createNoteController({ invoke, getId, getValues, onStatus }) {
       const res = await invoke("note_save", { id, title, body });
       lastUpdated = Number(res && res.updated_ms) || 0;
       onStatus("saved");
+      onSaved?.(id, res);
       return true;
     } catch (e) {
       onStatus("error", e);
