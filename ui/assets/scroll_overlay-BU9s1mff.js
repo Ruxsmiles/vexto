@@ -1,0 +1,1 @@
+import{n as e,t}from"./app-TQaMnT5s.js";import"./theme-BMZEycxZ.js";import{t as n}from"./App-BbnOrUqj.js";import"./Icon-BcVeftiR.js";await e({reloadOnChange:!0}),document.body.dataset.purpose=`scroll`,t(n).mount(`#app`);

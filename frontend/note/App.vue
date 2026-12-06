@@ -15,6 +15,12 @@ const status = ref("saved");
 const errorText = ref("");
 const bodyEl = ref(null);
 const collapsed = ref(false);
+/// 输入法组词期间不要改任何会触发重渲染的状态：v-model 此时还没把
+/// 组合中的文字写回 body，一次重渲染就会把 textarea 的值盖回去，
+/// 组合被打断，表现为“自动保存时无法输入”。
+const composing = ref(false);
+let pendingStatus = null;
+let pendingSaved = null;
 
 let controller = null;
 let unlistenClose = null;
@@ -68,21 +74,60 @@ function values() {
 }
 
 function onInput() {
+  if (composing.value) return;
   if (status.value === "error") errorText.value = "";
   controller?.markDirty();
 }
 
-function onStatus(next, err) {
+function applyStatus(next, err) {
   status.value = next;
   if (err) errorText.value = String(err && err.message ? err.message : err);
 }
 
+function onStatus(next, err) {
+  if (composing.value) {
+    pendingStatus = [next, err];
+    return;
+  }
+  applyStatus(next, err);
+}
+
 /// 保存完成后只更新当前标签的标题/时间，不再重新拉整份列表。
-function onSaved(id, res) {
+function applySaved(id, res) {
   const meta = notes.value.find((n) => n.id === id);
   if (!meta) return;
   if (res && typeof res.title === "string") meta.title = res.title;
   if (res && res.updated_ms) meta.updated_ms = Number(res.updated_ms) || meta.updated_ms;
+}
+
+function onSaved(id, res) {
+  if (composing.value) {
+    pendingSaved = [id, res];
+    return;
+  }
+  applySaved(id, res);
+}
+
+function onCompositionStart() {
+  composing.value = true;
+}
+
+function onCompositionEnd() {
+  composing.value = false;
+  nextTick(() => {
+    if (composing.value) return;
+    if (pendingStatus) {
+      const [next, err] = pendingStatus;
+      pendingStatus = null;
+      applyStatus(next, err);
+    }
+    if (pendingSaved) {
+      const [id, res] = pendingSaved;
+      pendingSaved = null;
+      applySaved(id, res);
+    }
+    controller?.markDirty();
+  });
 }
 
 async function loadTabs() {
@@ -393,6 +438,8 @@ onBeforeUnmount(() => {
         :placeholder="$t('notes.bodyPlaceholder')"
         spellcheck="false"
         @input="onInput"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
       ></textarea>
 
       <footer class="note-foot">

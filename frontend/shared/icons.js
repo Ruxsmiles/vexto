@@ -16,14 +16,8 @@ const Icons = (function () {
       '<rect x="4" y="8" width="12" height="12" rx="2"/>' +
       '<path d="M8 4h10a2 2 0 0 1 2 2v10"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
-    // 侧栏展开 / 收起：圆角面板 + 侧边箭头 + 两条内容线。
-    // 收起（展开态显示）箭头朝左；展开（收起态显示）为其镜像。
-    "panel-open":
-      '<rect x="3" y="3" width="18" height="18" rx="3"/>' +
-      '<path d="m16 9 3 3-3 3"/><path d="M5 9h7"/><path d="M5 15h7"/>',
-    "panel-close":
-      '<rect x="3" y="3" width="18" height="18" rx="3"/>' +
-      '<path d="m8 9-3 3 3 3"/><path d="M12 9h7"/><path d="M12 15h7"/>',
+    // 菜单：三条横线（侧栏展开/收起共用）
+    menu: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>',
 
     // 通用
     check: '<path d="M5 13l4 4L19 7"/>',

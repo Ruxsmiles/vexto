@@ -19,6 +19,7 @@ const armTimers = new Map();
 const unlisteners = [];
 let clearTimer = null;
 let searchTimer = null;
+let changedTimer = null;
 let loadSeq = 0;
 
 function pad(n) {
@@ -142,7 +143,13 @@ onMounted(async () => {
     const listen = window.__TAURI__.event.listen;
     unlisteners.push(
       await listen("notes:changed", () => {
-        if (props.active) load();
+        if (!props.active) return;
+        // 后台保存可能连续触发，合并成一次刷新，避免切换菜单时正好在重渲染。
+        if (changedTimer) clearTimeout(changedTimer);
+        changedTimer = setTimeout(() => {
+          changedTimer = null;
+          void load();
+        }, 250);
       }),
     );
     unlisteners.push(await listen("notes:limit", (ev) => toast.show(String(ev.payload), { kind: "error" })));
@@ -164,6 +171,7 @@ onBeforeUnmount(() => {
   for (const timer of armTimers.values()) clearTimeout(timer);
   if (clearTimer) clearTimeout(clearTimer);
   if (searchTimer) clearTimeout(searchTimer);
+  if (changedTimer) clearTimeout(changedTimer);
 });
 </script>
 
