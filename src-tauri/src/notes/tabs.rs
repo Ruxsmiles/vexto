@@ -111,6 +111,8 @@ pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        // 隐藏期间可能保留着上次的 skip_taskbar；打开时按当前吸附态恢复。
+        let _ = win.set_skip_taskbar(DOCKED.load(Ordering::SeqCst));
         emit_active(app, &id);
         return Ok(());
     }
@@ -124,6 +126,7 @@ pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         .shadow(true)
         .resizable(true)
         .maximizable(false)
+        .skip_taskbar(false)
         .always_on_top(false)
         .visible(false)
         .additional_browser_args(crate::popup::WEBVIEW_ARGS)
@@ -377,6 +380,7 @@ pub fn collapse(app: &AppHandle) -> Result<(), String> {
     let (tx, ty) = collapse_target(pos, size, (ax, ay, aw, ah), (dx, dy), edge, line);
     // 吸附收起后自动置顶；未吸附的窗口保持普通层级。
     let _ = win.set_always_on_top(true);
+    let _ = win.set_skip_taskbar(DOCKED.load(Ordering::SeqCst));
     // 内容等动画完全移出屏幕后再隐藏，避免收起过程中出现整块主色调残影。
     animate_to(
         app,
@@ -653,8 +657,9 @@ fn schedule_snap(app: &AppHandle) {    if ANIMATING.load(Ordering::SeqCst)
             let _ = win.set_position(PhysicalPosition::new(nx, ny));
         }
         DOCKED.store(dock.is_some(), Ordering::SeqCst);
-        // 吸附后自动置顶；离开边缘恢复普通层级。
+        // 吸附后自动置顶；离开边缘恢复普通层级。吸附态不在任务栏显示图标。
         let _ = win.set_always_on_top(dock.is_some());
+        let _ = win.set_skip_taskbar(dock.is_some());
     });
 }
 
