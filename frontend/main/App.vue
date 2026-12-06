@@ -25,6 +25,9 @@ const downloads = useDownloads();
 const tools = useTools();
 
 const view = ref("");
+const pendingView = ref("");
+let viewTimer = null;
+const activeView = computed(() => pendingView.value || view.value);
 const sub = ref("send");
 const tb = ref(null);
 const navCollapsed = ref(localStorage.getItem("vexto.navCollapsed") === "1");
@@ -35,17 +38,26 @@ function toggleNav() {
 }
 const mailUnread = ref(0);
 
+function applyView(next) {
+  if (viewTimer) {
+    clearTimeout(viewTimer);
+    viewTimer = null;
+  }
+  pendingView.value = next;
+  view.value = next;
+  if (next === "transfer") transfer.onSub(sub.value);
+}
+
 /* 打开时落在第一个可见工具；当前工具被停用（或深链指向未启用工具）时也落到第一个；
  * 全部停用时清空视图，交给空态兜底。 */
 function ensureVisible() {
   if (!tools.visible.value.length) {
+    pendingView.value = "";
     view.value = "";
     return;
   }
   if (!view.value || !tools.isVisible(view.value)) {
-    const first = tools.visible.value[0].id;
-    view.value = first;
-    if (first === "transfer") transfer.onSub(sub.value);
+    applyView(tools.visible.value[0].id);
   }
 }
 
@@ -55,10 +67,17 @@ function setView(next) {
     ensureVisible();
     return;
   }
-  view.value = next;
-  if (next === "transfer") {
-    transfer.onSub(sub.value);
-  }
+  // 快速连点时只渲染最后一个视图，避免中间页面的渲染排队造成卡顿。
+  pendingView.value = next;
+  if (viewTimer) clearTimeout(viewTimer);
+  viewTimer = setTimeout(() => {
+    viewTimer = null;
+    const target = pendingView.value;
+    view.value = target;
+    if (target === "transfer") {
+      transfer.onSub(sub.value);
+    }
+  }, 70);
 }
 
 function setSub(next) {
@@ -175,7 +194,7 @@ onBeforeUnmount(() => {
             v-for="tool in tools.visible.value"
             :key="tool.id"
             class="nav-item"
-            :class="{ active: view === tool.id }"
+            :class="{ active: activeView === tool.id }"
             :title="$t(tool.labelKey)"
             type="button"
             @click="setView(tool.id)"

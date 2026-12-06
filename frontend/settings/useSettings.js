@@ -12,6 +12,7 @@ export function useSettings() {
   const tools = ref([]);
   const toolId = ref(null);
   const sections = ref([]);
+  let selectSeq = 0;
   const tabId = ref(null);
   const values = ref({});
   const pending = ref({});
@@ -168,6 +169,10 @@ export function useSettings() {
 
     toolId.value = id;
     if (!opts.keepBanner) showBanner("");
+    // 快速连点时只加载最后一个工具，避免中间表单的渲染排队。
+    const seq = ++selectSeq;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    if (seq !== selectSeq) return;
     sections.value = found.sections || [];
     tabId.value =
       opts.tabId ||
@@ -176,11 +181,14 @@ export function useSettings() {
 
     try {
       const res = await invoke("get_tool_config", { toolId: id });
+      if (seq !== selectSeq) return;
       values.value = (res && res.values) || {};
     } catch (e) {
+      if (seq !== selectSeq) return;
       setStatus(t("settings.readConfigFailed", { message: errText(e) }), true);
       values.value = {};
     }
+    if (seq !== selectSeq) return;
     await refreshHotkeyError();
   }
 

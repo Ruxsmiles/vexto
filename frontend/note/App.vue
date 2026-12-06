@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import Icon from "../components/Icon.vue";
 import { t } from "../i18n/index.js";
 import { createNoteController } from "./controller.js";
@@ -15,9 +15,13 @@ const status = ref("saved");
 const errorText = ref("");
 const bodyEl = ref(null);
 const collapsed = ref(false);
+const closePrompt = ref(false);
+/// 每个便签的内存草稿与未保存标记；切换标签/关闭标签不会丢草稿。
+const drafts = reactive({});
+const dirty = reactive({});
 /// 输入法组词期间不要改任何会触发重渲染的状态：v-model 此时还没把
 /// 组合中的文字写回 body，一次重渲染就会把 textarea 的值盖回去，
-/// 组合被打断，表现为“自动保存时无法输入”。
+/// 组合被打断，表现为“保存时无法输入”。
 const composing = ref(false);
 let pendingStatus = null;
 let pendingSaved = null;
@@ -49,6 +53,7 @@ const openTabs = computed(() =>
 );
 const statusText = computed(() => {
   if (status.value === "saving") return t("notes.saving");
+  if (status.value === "unsaved") return t("notes.unsaved");
   if (status.value === "error") return t("notes.saveFailed");
   return t("notes.saved");
 });
@@ -70,13 +75,18 @@ function tabLabelShort(note) {
 }
 
 function values() {
-  return { title: "", body: body.value };
+  // 取 textarea 的实时值，避免 v-model 尚未回写时漏掉最后一个字符。
+  return { title: "", body: bodyEl.value ? bodyEl.value.value : body.value };
 }
 
-function onInput() {
+function onInput(e) {
   if (composing.value) return;
-  if (status.value === "error") errorText.value = "";
-  controller?.markDirty();
+  const id = activeId.value;
+  if (!id) return;
+  drafts[id] = e && e.target ? e.target.value : body.value;
+  dirty[id] = true;
+  status.value = "unsaved";
+  if (errorText.value) errorText.value = "";
 }
 
 function applyStatus(next, err) {
@@ -126,7 +136,12 @@ function onCompositionEnd() {
       pendingSaved = null;
       applySaved(id, res);
     }
-    controller?.markDirty();
+    const id = activeId.value;
+    if (id) {
+      drafts[id] = bodyEl.value ? bodyEl.value.value : body.value;
+      dirty[id] = true;
+      status.value = "unsaved";
+    }
   });
 }
 
@@ -137,40 +152,49 @@ async function loadTabs() {
   openedIds.value = openedIds.value.filter((id) =>
     notes.value.some((n) => n.id === id),
   );
+  // 便签已在工具箱删除时，对应的内存草稿也一起丢掉。
+  for (const id of Object.keys(drafts)) {
+    if (!notes.value.some((n) => n.id === id)) {
+      delete drafts[id];
+      delete dirty[id];
+    }
+  }
 }
 
 async function loadActive(id) {
   if (!id) {
     activeId.value = "";
     body.value = "";
+    status.value = "saved";
     return;
   }
   const note = await invoke("note_get", { id });
   activeId.value = id;
-  body.value = note.body || "";
+  body.value = drafts[id] !== undefined ? drafts[id] : note.body || "";
+  status.value = dirty[id] ? "unsaved" : "saved";
+  errorText.value = "";
 }
 
 async function selectTab(id) {
   if (!id || id === activeId.value) return;
-  await controller?.flush();
+  // 未保存内容留在 drafts 里，切回来还在；这里不做任何保存。
   await invoke("note_set_active", { id });
   await loadActive(id);
   await loadTabs();
 }
 
-/// 关闭单个标签：只从标签栏移除，不删除便签本身。
+/// 关闭单个标签：只从标签栏移除，不删除便签本身；草稿保留在内存。
 async function closeTab(id) {
   if (!id) return;
   if (id !== activeId.value) {
     openedIds.value = openedIds.value.filter((x) => x !== id);
     return;
   }
-  await controller?.flush();
   const idx = openedIds.value.indexOf(id);
   const next = openedIds.value[idx + 1] || openedIds.value[idx - 1];
   openedIds.value = openedIds.value.filter((x) => x !== id);
   if (!next) {
-    // 最后一个标签：关闭整个便签窗口。
+    // 最后一个标签：关闭整个便签窗口（有未保存内容会弹确认）。
     await requestClose();
     return;
   }
@@ -184,7 +208,6 @@ async function closeTab(id) {
 
 async function newNote() {
   try {
-    await controller?.flush();
     const meta = await invoke("note_new");
     addOpen(meta.id);
     await loadTabs();
@@ -196,14 +219,13 @@ async function newNote() {
   }
 }
 
-async function requestClose() {
+function dirtyIds() {
+  return Object.keys(dirty).filter((id) => dirty[id]);
+}
+
+async function doClose() {
   if (closing) return;
   closing = true;
-  const ok = controller ? await controller.flush({ force: true }) : true;
-  if (!ok && !window.confirm(t("notes.saveFailedConfirm"))) {
-    closing = false;
-    return;
-  }
   try {
     await invoke("note_close");
     if (await win.isVisible().catch(() => false)) {
@@ -220,6 +242,87 @@ async function requestClose() {
   }
 }
 
+function requestClose() {
+  if (closing) return;
+  if (dirtyIds().length) {
+    // 收起态整窗在屏幕外，先展开再弹保存确认。
+    if (collapsed.value) {
+      invoke("note_expand")
+        .then((ok) => {
+          if (ok) collapsed.value = false;
+        })
+        .catch(() => {});
+    }
+    closePrompt.value = true;
+    return;
+  }
+  void doClose();
+}
+
+async function saveNoteById(id) {
+  const text =
+    id === activeId.value
+      ? bodyEl.value
+        ? bodyEl.value.value
+        : body.value
+      : drafts[id] ?? "";
+  try {
+    const res = await invoke("note_save", { id, title: "", body: text });
+    applySaved(id, res);
+    delete drafts[id];
+    delete dirty[id];
+    if (id === activeId.value) {
+      body.value = text;
+      status.value = "saved";
+    }
+    return true;
+  } catch (e) {
+    errorText.value = String(e && e.message ? e.message : e);
+    return false;
+  }
+}
+
+async function saveActive() {
+  if (composing.value) return false;
+  const id = activeId.value;
+  if (!id) return true;
+  const ok = await controller.saveNow();
+  if (ok) {
+    delete drafts[id];
+    delete dirty[id];
+  }
+  return ok;
+}
+
+async function saveAllAndClose() {
+  for (const id of dirtyIds()) {
+    if (!(await saveNoteById(id))) return;
+  }
+  closePrompt.value = false;
+  await doClose();
+}
+
+function discardAndClose() {
+  // 明确放弃修改：清掉所有草稿，避免下次打开同一便签时又冒出来。
+  for (const id of Object.keys(dirty)) {
+    delete dirty[id];
+    delete drafts[id];
+  }
+  closePrompt.value = false;
+  void doClose();
+}
+
+function cancelClose() {
+  closePrompt.value = false;
+}
+
+function onKeyDown(e) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (!closePrompt.value) void saveActive();
+  }
+}
+
 function startResize(dir) {
   win.startResizeDragging(dir).catch(() => {});
 }
@@ -230,14 +333,6 @@ function onBarMouseDown(e) {
     e.preventDefault();
     e.stopPropagation();
   }
-}
-
-function flushOnBlur() {
-  void controller?.flush();
-}
-
-function flushOnHidden() {
-  if (document.visibilityState === "hidden") void controller?.flush();
 }
 
 async function onHover() {
@@ -294,7 +389,6 @@ async function onActiveEvent(ev) {
     await loadTabs();
     return;
   }
-  await controller?.flush();
   await loadActive(id);
   await loadTabs();
 }
@@ -346,9 +440,8 @@ onMounted(async () => {
     // 事件通道不可用时仍可编辑当前标签
   }
 
-  window.addEventListener("blur", flushOnBlur);
   window.addEventListener("focus", onWindowFocus);
-  document.addEventListener("visibilitychange", flushOnHidden);
+  window.addEventListener("keydown", onKeyDown);
 
   await nextTick();
   await invoke("window_ready").catch(() => {});
@@ -356,9 +449,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("blur", flushOnBlur);
   window.removeEventListener("focus", onWindowFocus);
-  document.removeEventListener("visibilitychange", flushOnHidden);
+  window.removeEventListener("keydown", onKeyDown);
   if (typeof unlistenClose === "function") unlistenClose();
   if (typeof unlistenCollapsed === "function") unlistenCollapsed();
   if (typeof unlistenActive === "function") unlistenActive();
@@ -409,6 +501,7 @@ onBeforeUnmount(() => {
             @click="selectTab(n.id)"
           >
             <span class="note-tab-text">{{ tabLabelShort(n) }}</span>
+            <span v-if="dirty[n.id]" class="note-tab-dot" :title="$t('notes.unsaved')" />
           </button>
           <button
             type="button"
@@ -443,7 +536,11 @@ onBeforeUnmount(() => {
       ></textarea>
 
       <footer class="note-foot">
-        <span class="note-status" :class="status" :title="errorText">{{ statusText }}</span>
+        <span
+          class="note-status"
+          :class="status"
+          :title="errorText || $t('notes.saveHint')"
+        >{{ statusText }}</span>
       </footer>
 
       <div
@@ -454,6 +551,23 @@ onBeforeUnmount(() => {
         @pointerdown.prevent="startResize(dir)"
       ></div>
     </template>
+
+    <div v-if="closePrompt" class="note-modal-mask" @click.self="cancelClose">
+      <div class="note-modal">
+        <p class="note-modal-text">{{ $t("notes.unsavedPrompt") }}</p>
+        <div class="note-modal-acts">
+          <button type="button" class="note-modal-btn" @click="cancelClose">
+            {{ $t("common.cancel") }}
+          </button>
+          <button type="button" class="note-modal-btn danger" @click="discardAndClose">
+            {{ $t("notes.discardClose") }}
+          </button>
+          <button type="button" class="note-modal-btn primary" @click="saveAllAndClose">
+            {{ $t("notes.saveClose") }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -676,4 +790,68 @@ onBeforeUnmount(() => {
 }
 
 .note-status.error { color: var(--danger, #d9534f); }
+.note-status.unsaved { color: var(--accent); }
+
+.note-tab-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.note-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.note-modal {
+  width: 100%;
+  max-width: 300px;
+  padding: var(--sp-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-md);
+  background: var(--bg-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+.note-modal-text {
+  margin: 0 0 var(--sp-4);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.note-modal-acts {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.note-modal-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-sm);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.note-modal-btn:hover { background: var(--bg-active, var(--bg-hover)); }
+.note-modal-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.note-modal-btn.danger { color: var(--danger, #d9534f); }
 </style>
