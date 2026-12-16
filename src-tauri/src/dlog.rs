@@ -8,6 +8,8 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::OnceLock;
 
 /// 超过这个大小就轮转
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
@@ -40,7 +42,10 @@ pub fn configure(enabled: bool, level: &str) {
 }
 
 fn env_debug() -> bool {
-    matches!(std::env::var("LIGHTBOX_DEBUG").as_deref(), Ok("1") | Ok("true"))
+    static ENV_DEBUG: OnceLock<bool> = OnceLock::new();
+    *ENV_DEBUG.get_or_init(|| {
+        matches!(std::env::var("LIGHTBOX_DEBUG").as_deref(), Ok("1") | Ok("true"))
+    })
 }
 
 pub fn is_enabled() -> bool {
@@ -122,11 +127,6 @@ fn write_at(level: u8, msg: &str) {
     if !should_write(level) {
         return;
     }
-    let p = log_path();
-    if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    rotate_if_needed(&p);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -138,9 +138,78 @@ fn write_at(level: u8, msg: &str) {
         ERROR => "ERROR",
         _ => "INFO",
     };
-    // 写失败只能吞掉：日志写不进去不该让功能挂掉，而这个错误也没人可展示
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = writeln!(f, "[{ts}] [{tag}] {msg}");
+    let line = format!("[{ts}] [{tag}] {msg}\n");
+    if let Some(tx) = writer_sender() {
+        if let Err(err) = tx.send(line) {
+            write_line_sync(&err.0);
+        }
+        return;
+    }
+    write_line_sync(&line);
+}
+
+fn writer_sender() -> Option<&'static Sender<String>> {
+    static WRITER: OnceLock<Option<Sender<String>>> = OnceLock::new();
+    WRITER
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<String>();
+            match std::thread::Builder::new()
+                .name("vexto-dlog".to_string())
+                .spawn(move || writer_loop(rx))
+            {
+                Ok(_) => Some(tx),
+                Err(_) => None,
+            }
+        })
+        .as_ref()
+}
+
+/// 后台日志线程：单句柄追加、缓冲由调用线程解耦，避免主线程每条日志都
+/// `create_dir_all`/`metadata`/`open`/`flush`。超过上限时先关句柄再轮转。
+fn writer_loop(rx: mpsc::Receiver<String>) {
+    let p = log_path();
+    let mut written = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+    let mut file: Option<std::fs::File> = None;
+    while let Ok(line) = rx.recv() {
+        if written > MAX_LOG_BYTES {
+            file = None;
+            rotate_if_needed(&p);
+            written = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+        }
+        if file.is_none() {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&p)
+                .ok();
+        }
+        let Some(f) = file.as_mut() else {
+            continue;
+        };
+        if f.write_all(line.as_bytes()).is_ok() {
+            let _ = f.flush();
+            written = written.saturating_add(line.len() as u64);
+        } else {
+            file = None;
+        }
+    }
+}
+
+/// 日志线程启动失败时的同步兜底（正常路径不应走到）。
+fn write_line_sync(line: &str) {
+    let p = log_path();
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)
+    {
+        let _ = f.write_all(line.as_bytes());
         let _ = f.flush();
     }
 }

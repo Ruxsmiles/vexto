@@ -7,7 +7,13 @@ use super::{account, cache, imap, secret, sent, service, smtp};
 use crate::config;
 
 #[tauri::command]
-pub fn mail_status() -> Value {
+pub async fn mail_status() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(mail_status_blocking)
+        .await
+        .map_err(|e| format!("读取邮件状态失败：{e}"))?
+}
+
+fn mail_status_blocking() -> Result<Value, String> {
     let cfg = config::load();
     let status = service::status();
     let list: Vec<Value> = cfg
@@ -29,33 +35,45 @@ pub fn mail_status() -> Value {
             })
         })
         .collect();
-    json!({
+    Ok(json!({
         "running": status.running,
         "accounts": cfg.mail_accounts.len(),
         "account_list": list,
         "unread_total": status.unread_total,
         "mark_read_on_open": cfg.mail_mark_read_on_open,
         "error": status.error,
+    }))
+}
+
+#[tauri::command]
+pub async fn mail_messages(
+    account: String,
+    offset: u32,
+    limit: u32,
+) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = cache::load(&account);
+        cache
+            .list(offset as usize, limit.clamp(1, 100) as usize)
+            .into_iter()
+            .map(|m| m.summary_json())
+            .collect()
     })
+    .await
+    .map_err(|e| format!("读取邮件列表失败：{e}"))
 }
 
 #[tauri::command]
-pub fn mail_messages(account: String, offset: u32, limit: u32) -> Vec<Value> {
-    let cache = cache::load(&account);
-    cache
-        .list(offset as usize, limit.clamp(1, 100) as usize)
-        .into_iter()
-        .map(|m| m.summary_json())
-        .collect()
-}
-
-#[tauri::command]
-pub fn mail_message(account: String, uid: u64) -> Result<Value, String> {
-    let cache = cache::load(&account);
-    cache
-        .find(uid)
-        .map(|m| m.detail_json())
-        .ok_or_else(|| "本地缓存里没有这封邮件，请先刷新".to_string())
+pub async fn mail_message(account: String, uid: u64) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = cache::load(&account);
+        cache
+            .find(uid)
+            .map(|m| m.detail_json())
+            .ok_or_else(|| "本地缓存里没有这封邮件，请先刷新".to_string())
+    })
+    .await
+    .map_err(|e| format!("读取邮件失败：{e}"))?
 }
 
 #[tauri::command]

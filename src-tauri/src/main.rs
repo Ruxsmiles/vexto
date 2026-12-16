@@ -41,7 +41,7 @@ mod tray;
 mod translate;
 mod update;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -56,6 +56,16 @@ pub static QUITTING: AtomicBool = AtomicBool::new(false);
 /// 全局 AppHandle：翻译记录发生在没有窗口参数的调用链里（OCR / 后台线程），
 /// 也要能广播 `translate:recorded` 通知工具箱刷新历史。
 static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// 截图热键触发时刻（Unix ms），用于 `window_ready` 记录热键到浮层可用的耗时。
+static SHOT_HOTKEY_MS: AtomicU64 = AtomicU64::new(0);
+
+fn system_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 pub fn app_handle() -> Option<&'static AppHandle> {
     APP.get()
@@ -420,8 +430,10 @@ async fn translate_text_only(text: String) -> Result<Value, String> {
 
 /// 翻译历史：全部记录（最新在前）。筛选与分页在前端做（最多 500 条）。
 #[tauri::command]
-fn translate_history_list() -> Vec<translate::history::HistoryEntry> {
-    translate::history::list()
+async fn translate_history_list() -> Result<Vec<translate::history::HistoryEntry>, String> {
+    tauri::async_runtime::spawn_blocking(translate::history::list)
+        .await
+        .map_err(|e| format!("读取翻译历史失败：{e}"))
 }
 
 #[tauri::command]
@@ -437,8 +449,10 @@ fn translate_history_clear() {
 // ---------- 本机剪贴板历史（ADR-106） ----------
 
 #[tauri::command]
-fn clipboard_history_list() -> Vec<clipboard::ClipEntry> {
-    clipboard::list()
+async fn clipboard_history_list() -> Result<Vec<clipboard::ClipEntry>, String> {
+    tauri::async_runtime::spawn_blocking(clipboard::list)
+        .await
+        .map_err(|e| format!("读取剪贴板历史失败：{e}"))
 }
 
 #[tauri::command]
@@ -691,6 +705,7 @@ fn register_hotkeys(app: &AppHandle, cfg: &config::Config) -> Vec<String> {
                 if crate::screenshot::scroll::is_running() {
                     crate::screenshot::scroll::request_stop();
                 } else {
+                    SHOT_HOTKEY_MS.store(system_now_ms(), Ordering::SeqCst);
                     crate::popup::open_shot_overlay(a);
                 }
             }),
@@ -1367,8 +1382,11 @@ fn preview_save_dir() -> Value {
 
 /// 截图图库：列出截图目录里的图片。缩略图由 `vextogallery` 协议按需生成。
 #[tauri::command]
-fn screenshot_gallery_list() -> Vec<crate::screenshot::gallery::GalleryItem> {
-    crate::screenshot::gallery::list()
+async fn screenshot_gallery_list(
+) -> Result<Vec<crate::screenshot::gallery::GalleryItem>, String> {
+    tauri::async_runtime::spawn_blocking(crate::screenshot::gallery::list)
+        .await
+        .map_err(|e| format!("读取截图图库失败：{e}"))
 }
 
 #[tauri::command]
@@ -2253,6 +2271,17 @@ fn window_ready(window: tauri::WebviewWindow) -> Result<(), String> {
     window.show().map_err(|e| format!("显示窗口失败：{e}"))?;
     // visible(false) 时 build 后那次 set_focus 是空操作，show 之后要补一次
     let _ = window.set_focus();
+    let label = window.label().to_string();
+    if label == popup::SHOT_LABEL || label == popup::SCROLL_LABEL {
+        let started = SHOT_HOTKEY_MS.load(Ordering::SeqCst);
+        if started > 0 {
+            let elapsed = system_now_ms().saturating_sub(started);
+            crate::dlog::dlog(&format!("shot: hotkey->ready {elapsed}ms（{label}）"));
+            if label == popup::SHOT_LABEL {
+                SHOT_HOTKEY_MS.store(0, Ordering::SeqCst);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2561,14 +2590,18 @@ fn open_tool_settings(app: AppHandle) {
 /// 前端初始化时主动拉一次快照；之后靠 pump 的 `tasks:snapshot` 事件增量更新。
 /// 没有 aria2c 时返回**空快照**而不是报错：「当前没任务」是正常状态。
 #[tauri::command]
-fn download_snapshot() -> Result<crate::download::rpc::Snapshot, String> {
-    let mut snap = match crate::download::engine::rpc_handle() {
-        Some(r) => r.snapshot()?,
-        None => crate::download::rpc::Snapshot::default(),
-    };
-    // 把本地历史补进来：引擎空闲退出后，刚打开的窗口也要能看到下过的任务。
-    crate::download::history::merge(&mut snap);
-    Ok(snap)
+async fn download_snapshot() -> Result<crate::download::rpc::Snapshot, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut snap = match crate::download::engine::rpc_handle() {
+            Some(r) => r.snapshot()?,
+            None => crate::download::rpc::Snapshot::default(),
+        };
+        // 把本地历史补进来：引擎空闲退出后，刚打开的窗口也要能看到下过的任务。
+        crate::download::history::merge(&mut snap);
+        Ok::<_, String>(snap)
+    })
+    .await
+    .map_err(|e| format!("读取下载快照失败：{e}"))?
 }
 
 /// 写操作统一入口：拿只读句柄 → 执行 → 唤醒 pump 立刻刷新一次。
@@ -3182,11 +3215,15 @@ fn transfer_cancel_receive(session_id: String) -> Result<(), String> {
 /// 选文件卡片要显示「文件 N 个 / 大小 X MB」，前端只有路径，大小在这里补。
 /// 读不到（文件被删/无权限）就给 0，别让整张卡片报错。
 #[tauri::command]
-fn transfer_path_sizes(paths: Vec<String>) -> Vec<u64> {
-    paths
-        .iter()
-        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
-        .collect()
+async fn transfer_path_sizes(paths: Vec<String>) -> Result<Vec<u64>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("读取文件大小失败：{e}"))
 }
 
 /// 一页传输历史（`page` 从 1 开始；越界会自动回到最后一页）。
@@ -3199,23 +3236,27 @@ struct HistoryPage {
 }
 
 #[tauri::command]
-fn transfer_history_page(page: usize, page_size: usize) -> HistoryPage {
-    let (items, total) = transfer::history::page(page, page_size);
-    let size = page_size.clamp(1, 200);
-    // 后端可能把越界的页码收到最后一页，这里把「实际用的页码」算回给前端
-    let want = page.max(1);
-    let start = (want - 1) * size;
-    let page_out = if start >= total && total > 0 {
-        (total - 1) / size + 1
-    } else {
-        want
-    };
-    HistoryPage {
-        items,
-        total,
-        page: page_out,
-        page_size: size,
-    }
+async fn transfer_history_page(page: usize, page_size: usize) -> Result<HistoryPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (items, total) = transfer::history::page(page, page_size);
+        let size = page_size.clamp(1, 200);
+        // 后端可能把越界的页码收到最后一页，这里把「实际用的页码」算回给前端
+        let want = page.max(1);
+        let start = (want - 1) * size;
+        let page_out = if start >= total && total > 0 {
+            (total - 1) / size + 1
+        } else {
+            want
+        };
+        HistoryPage {
+            items,
+            total,
+            page: page_out,
+            page_size: size,
+        }
+    })
+    .await
+    .map_err(|e| format!("读取传输历史失败：{e}"))
 }
 
 /// 删一条历史。返回是否删到了（前端据此决定要不要重取当前页）。
@@ -3301,40 +3342,44 @@ struct TransferLocalOut {
 }
 
 #[tauri::command]
-fn transfer_local_info() -> TransferLocalOut {
-    let cfg = config::load();
-    let tc = transfer::TransferConfig::from_app(&cfg);
-    let status = match transfer::server::state() {
-        transfer::server::ServiceState::Listening { port } => {
-            t!("status.line.transferListeningPort", port = port).into_owned()
-        }
-        transfer::server::ServiceState::Failed(e) => {
-            t!("status.line.transferStartFailed", message = e).into_owned()
-        }
-        transfer::server::ServiceState::Stopped => {
-            t!("status.line.transferNotRunning").into_owned()
-        }
-    };
-    // 只挑非回环、IPv4、非 link-local（169.254.x.x）的地址
-    let mut ips: Vec<String> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|i| !i.is_loopback())
-        .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(v4) if !v4.is_link_local() => Some(v4.to_string()),
-            _ => None,
-        })
-        .collect();
-    ips.sort();
-    ips.dedup();
+async fn transfer_local_info() -> Result<TransferLocalOut, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let cfg = config::load();
+        let tc = transfer::TransferConfig::from_app(&cfg);
+        let status = match transfer::server::state() {
+            transfer::server::ServiceState::Listening { port } => {
+                t!("status.line.transferListeningPort", port = port).into_owned()
+            }
+            transfer::server::ServiceState::Failed(e) => {
+                t!("status.line.transferStartFailed", message = e).into_owned()
+            }
+            transfer::server::ServiceState::Stopped => {
+                t!("status.line.transferNotRunning").into_owned()
+            }
+        };
+        // 只挑非回环、IPv4、非 link-local（169.254.x.x）的地址
+        let mut ips: Vec<String> = if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| !i.is_loopback())
+            .filter_map(|i| match i.ip() {
+                std::net::IpAddr::V4(v4) if !v4.is_link_local() => Some(v4.to_string()),
+                _ => None,
+            })
+            .collect();
+        ips.sort();
+        ips.dedup();
 
-    TransferLocalOut {
-        alias: tc.alias,
-        receive_dir: tc.receive_dir.to_string_lossy().to_string(),
-        enabled: cfg.enable_transfer,
-        status,
-        ips,
-    }
+        TransferLocalOut {
+            alias: tc.alias,
+            receive_dir: tc.receive_dir.to_string_lossy().to_string(),
+            enabled: cfg.enable_transfer,
+            status,
+            ips,
+        }
+    })
+    .await
+    .map_err(|e| format!("读取互传本地信息失败：{e}"))
 }
 
 /// 设置页「重启传输服务」：端口被占 / 服务异常时手动恢复。
@@ -3363,11 +3408,16 @@ fn transfer_huawei_devices() -> Vec<transfer::huawei::HuaweiDevice> {
 
 /// 主动探测局域网内的华为设备（发送页刷新/定时器）。
 #[tauri::command]
-fn transfer_huawei_probe(
+async fn transfer_huawei_probe(
     timeout_ms: Option<u64>,
     full: Option<bool>,
-) -> Vec<transfer::huawei::HuaweiDevice> {
-    transfer::hub::probe_huawei(timeout_ms, full.unwrap_or(false))
+) -> Result<Vec<transfer::huawei::HuaweiDevice>, String> {
+    let full = full.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        transfer::hub::probe_huawei(timeout_ms, full)
+    })
+    .await
+    .map_err(|e| format!("探测华为设备失败：{e}"))
 }
 
 /// 各接收协议的运行状态（互传页与设置页状态行共用）。

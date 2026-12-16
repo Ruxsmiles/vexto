@@ -875,10 +875,15 @@ pub fn open_settings(app: &AppHandle) {
 /// 6 个 msedgewebview2.exe 一直驻留；数据全在后端 pump 里，重建窗口后
 /// 前端调 `download_snapshot()` 就能恢复列表，进度不会重新开始。
 pub fn open_main_window(app: &AppHandle) {
+    let started = std::time::Instant::now();
     if let Some(w) = app.get_webview_window(MAIN_LABEL) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        crate::dlog::dlog(&format!(
+            "popup: main 复用显示 created=0 {}ms",
+            started.elapsed().as_millis()
+        ));
         return;
     }
 
@@ -932,6 +937,10 @@ pub fn open_main_window(app: &AppHandle) {
         }
         Err(e) => crate::dlog::dlog(&format!("create main window failed: {e}")),
     }
+    crate::dlog::dlog(&format!(
+        "popup: main 新建窗口 created=1 {}ms",
+        started.elapsed().as_millis()
+    ));
 }
 
 /// 打开主窗口并预选视图（`view` 目前只有 `"transfer"`）。

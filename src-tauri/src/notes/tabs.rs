@@ -94,6 +94,7 @@ fn emit_active(app: &AppHandle, id: &str) {
 
 /// 打开/聚焦单窗口，并选中 `id`；`None` 时沿用当前活动便签。
 pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
+    let started = std::time::Instant::now();
     let current = active();
     let target = id
         .or(current)
@@ -114,6 +115,10 @@ pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         // 隐藏期间可能保留着上次的 skip_taskbar；打开时按当前吸附态恢复。
         let _ = win.set_skip_taskbar(DOCKED.load(Ordering::SeqCst));
         emit_active(app, &id);
+        crate::dlog::dlog(&format!(
+            "notes: 复用显示 created=0 {}ms",
+            started.elapsed().as_millis()
+        ));
         return Ok(());
     }
 
@@ -137,6 +142,10 @@ pub fn open(app: &AppHandle, id: Option<String>) -> Result<(), String> {
     DOCKED.store(false, Ordering::SeqCst);
     install_events(&win, app.clone());
     emit_active(app, &id);
+    crate::dlog::dlog(&format!(
+        "notes: 新建窗口 created=1 {}ms",
+        started.elapsed().as_millis()
+    ));
     Ok(())
 }
 

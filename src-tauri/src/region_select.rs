@@ -8,6 +8,7 @@
 //! 代码搬过来，参数、藏窗时序、坐标换算逐字保留。
 
 use rust_i18n::t;
+use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
@@ -77,6 +78,7 @@ fn open_with(app: &AppHandle, purpose: Purpose, snapshot: bool) {
         let _ = w.set_focus();
         return;
     }
+    let t0 = Instant::now();
 
     // 截图 / 滚动：先抓一张全屏快照再做浮层。必须赶在窗口创建之前，
     // 否则快照里会有浮层自己；放大镜与最终裁剪都用这张图。
@@ -91,6 +93,7 @@ fn open_with(app: &AppHandle, purpose: Purpose, snapshot: bool) {
             return;
         }
     }
+    let t_capture = t0.elapsed();
 
     let (vx, vy, vw, vh) = crate::ocr::virtual_screen();
     let r = WebviewWindowBuilder::new(app, label, WebviewUrl::App(purpose.page().into()))
@@ -107,6 +110,7 @@ fn open_with(app: &AppHandle, purpose: Purpose, snapshot: bool) {
         .visible(false)
         .additional_browser_args(WEBVIEW_ARGS)
         .build();
+    let t_build = t0.elapsed();
 
     match r {
         Ok(win) => {
@@ -121,6 +125,13 @@ fn open_with(app: &AppHandle, purpose: Purpose, snapshot: bool) {
             let _ = win.set_size(tauri::PhysicalSize::new(vw.max(1) as u32, vh.max(1) as u32));
             let _ = win.show();
             let _ = win.set_focus();
+            crate::dlog::dlog(&format!(
+                "region_select[{}]: capture={}ms build={}ms total={}ms",
+                label,
+                t_capture.as_millis(),
+                t_build.saturating_sub(t_capture).as_millis(),
+                t0.elapsed().as_millis()
+            ));
         }
         Err(e) => crate::dlog::dlog(&format!("create region overlay failed: {e}")),
     }

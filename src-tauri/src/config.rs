@@ -1263,7 +1263,16 @@ impl Config {
     }
 }
 
-pub fn load() -> Config {
+/// 进程内配置缓存。配置只由本进程的 `save()` 改写；按路径缓存，
+/// 开发/安装目录切换或测试改数据目录时也不会读到别的目录的配置。
+static CONFIG_CACHE: std::sync::OnceLock<std::sync::RwLock<Option<(PathBuf, Config)>>> =
+    std::sync::OnceLock::new();
+
+fn config_cache() -> &'static std::sync::RwLock<Option<(PathBuf, Config)>> {
+    CONFIG_CACHE.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+fn load_uncached() -> Config {
     // 更名后第一次读配置时，把老目录的配置搬过来（幂等，ADR-038）。
     migrate_legacy_data();
     let mut cfg = match std::fs::read_to_string(config_path()) {
@@ -1276,13 +1285,37 @@ pub fn load() -> Config {
     cfg
 }
 
+pub fn load() -> Config {
+    let path = config_path();
+    {
+        let g = config_cache().read().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_path, cfg)) = g.as_ref() {
+            if cached_path == &path {
+                return cfg.clone();
+            }
+        }
+    }
+    let mut g = config_cache().write().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached_path, cfg)) = g.as_ref() {
+        if cached_path == &path {
+            return cfg.clone();
+        }
+    }
+    let cfg = load_uncached();
+    *g = Some((path, cfg.clone()));
+    cfg
+}
+
 pub fn save(cfg: &Config) -> Result<(), String> {
     let p = config_path();
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("无法创建配置目录：{e}"))?;
     }
     let s = serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化配置失败：{e}"))?;
-    std::fs::write(&p, s).map_err(|e| format!("写入配置失败：{e}"))
+    std::fs::write(&p, s).map_err(|e| format!("写入配置失败：{e}"))?;
+    let mut g = config_cache().write().unwrap_or_else(|e| e.into_inner());
+    *g = Some((p, cfg.clone()));
+    Ok(())
 }
 
 #[cfg(test)]
