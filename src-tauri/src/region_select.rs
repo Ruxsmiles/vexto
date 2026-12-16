@@ -10,6 +10,8 @@
 use rust_i18n::t;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use windows::Win32::Foundation::TRUE;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
@@ -115,6 +117,9 @@ fn open_with(app: &AppHandle, purpose: Purpose, snapshot: bool) {
     match r {
         Ok(win) => {
             if purpose != Purpose::Ocr {
+                // 浮层每次都是新建后立刻 show：不让 Windows 播放打开过渡，
+                // 否则用户会先看到整屏从中心/略小尺寸缩放展开的动画。
+                disable_window_transitions(&win);
                 win.on_window_event(|ev| {
                     if matches!(ev, tauri::WindowEvent::Destroyed) {
                         crate::screenshot::overlay::on_window_destroyed();
@@ -134,6 +139,25 @@ fn open_with(app: &AppHandle, purpose: Purpose, snapshot: bool) {
             ));
         }
         Err(e) => crate::dlog::dlog(&format!("create region overlay failed: {e}")),
+    }
+}
+
+/// 禁用该窗口的 DWM 显示/隐藏过渡动画。必须在 `show()` 之前调用。
+fn disable_window_transitions(win: &tauri::WebviewWindow) {
+    let Ok(hwnd) = win.hwnd() else {
+        crate::dlog::dlog("region overlay: 拿不到 HWND，无法禁用窗口过渡动画");
+        return;
+    };
+    let disabled = TRUE;
+    if let Err(e) = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &disabled as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&disabled) as u32,
+        )
+    } {
+        crate::dlog::dlog(&format!("region overlay: 禁用窗口过渡动画失败：{e}"));
     }
 }
 
